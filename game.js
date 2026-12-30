@@ -20,10 +20,21 @@
   const CONFIG = {
     ARENA_W: 1280,
     ARENA_H: 720,
-    ARENA_PAD: 28,
+    ARENA_WALL: 22,
+    ARENA_PAD: 44,
     MAX_DPR: 2,
     MAX_DT: 0.05,
     BEST_SCORE_KEY: 'pulse_warrior_best_v1',
+
+    // Symmetric single-screen elevated platforms & tactical cover barriers
+    ARENA_OBSTACLES: [
+      { id: 'plat-tl', x: 300, y: 126, w: 152, h: 36, accent: 'blue', kind: 'platform', label: 'P-01' },
+      { id: 'plat-tr', x: 828, y: 126, w: 152, h: 36, accent: 'purple', kind: 'platform', label: 'P-02' },
+      { id: 'plat-bl', x: 300, y: 558, w: 152, h: 36, accent: 'purple', kind: 'platform', label: 'P-03' },
+      { id: 'plat-br', x: 828, y: 558, w: 152, h: 36, accent: 'blue', kind: 'platform', label: 'P-04' },
+      { id: 'bar-l', x: 138, y: 294, w: 34, h: 132, accent: 'blue', kind: 'barrier', label: 'B-L' },
+      { id: 'bar-r', x: 1108, y: 294, w: 34, h: 132, accent: 'purple', kind: 'barrier', label: 'B-R' },
+    ],
 
     COLORS: {
       bgInner: '#09112b',
@@ -329,6 +340,47 @@
         }
       }
       return out;
+    },
+    circleHitsRect(cx, cy, r, rect) {
+      const nx = Math.max(rect.x, Math.min(cx, rect.x + rect.w));
+      const ny = Math.max(rect.y, Math.min(cy, rect.y + rect.h));
+      const dx = cx - nx;
+      const dy = cy - ny;
+      return dx * dx + dy * dy <= r * r;
+    },
+    resolveCircleRect(entity, rect, extraPad = 0) {
+      const rx = rect.x - extraPad;
+      const ry = rect.y - extraPad;
+      const rw = rect.w + extraPad * 2;
+      const rh = rect.h + extraPad * 2;
+      const r = entity.radius;
+
+      const nx = Math.max(rx, Math.min(entity.x, rx + rw));
+      const ny = Math.max(ry, Math.min(entity.y, ry + rh));
+      const dx = entity.x - nx;
+      const dy = entity.y - ny;
+      const distSq = dx * dx + dy * dy;
+
+      if (distSq >= r * r) return false;
+
+      if (distSq > 0.0001) {
+        const dist = Math.sqrt(distSq);
+        const push = r - dist;
+        entity.x += (dx / dist) * push;
+        entity.y += (dy / dist) * push;
+      } else {
+        // Center is inside rect — push out along shallowest axis
+        const left = entity.x - rx;
+        const right = rx + rw - entity.x;
+        const top = entity.y - ry;
+        const bottom = ry + rh - entity.y;
+        const minPen = Math.min(left, right, top, bottom);
+        if (minPen === left) entity.x = rx - r;
+        else if (minPen === right) entity.x = rx + rw + r;
+        else if (minPen === top) entity.y = ry - r;
+        else entity.y = ry + rh + r;
+      }
+      return true;
     },
   };
 
@@ -982,9 +1034,10 @@
       // Arena floor & reactive grid
       this._drawArenaFloor(ctx, state.time, state.ambientMotes);
 
-      // Clip entities inside arena bounds
+      // Clip entities inside playable arena interior
+      const wall = CONFIG.ARENA_WALL;
       ctx.save();
-      this._roundRectPath(ctx, 4, 4, CONFIG.ARENA_W - 8, CONFIG.ARENA_H - 8, 8);
+      this._roundRectPath(ctx, wall, wall, CONFIG.ARENA_W - wall * 2, CONFIG.ARENA_H - wall * 2, 6);
       ctx.clip();
 
       // Grid ripples & shockwaves on floor layer
@@ -992,6 +1045,9 @@
 
       // Spawn portals
       this._drawPortals(ctx, state.portals, state.time);
+
+      // Elevated tactical platforms & cover obstacles (distinct from floor & actors)
+      this._drawObstacles(ctx, CONFIG.ARENA_OBSTACLES, state.time);
 
       // Pickups
       this._drawPickups(ctx, state.pickups, state.time);
@@ -1019,7 +1075,7 @@
 
       ctx.restore();
 
-      // Crisp arena border frame
+      // Visible perimeter arena walls, corner energy pylons & wall light strips
       this._drawArenaBorder(ctx, state.time, state.mode === 'PLAYING' && state.player && state.player.novaCharge >= CONFIG.PLAYER.novaChargeNeeded);
 
       // Custom tactical cursor reticle during active play
@@ -1071,27 +1127,117 @@
       ctx.fillStyle = glowPurple;
       ctx.fillRect(0, 0, W, H);
 
+      // Floor panel seam framing around the perimeter
+      const wall = CONFIG.ARENA_WALL;
+      ctx.save();
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.08)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(wall + 24, wall + 24, W - (wall + 24) * 2, H - (wall + 24) * 2);
+
+      // Diagonal energy floor conduits linking corner pylons to central core
+      const conduits = [
+        [wall + 10, wall + 10, W * 0.5 - 115, H * 0.5 - 115, '#00d9ff'],
+        [W - wall - 10, wall + 10, W * 0.5 + 115, H * 0.5 - 115, '#a855f7'],
+        [wall + 10, H - wall - 10, W * 0.5 - 115, H * 0.5 + 115, '#a855f7'],
+        [W - wall - 10, H - wall - 10, W * 0.5 + 115, H * 0.5 + 115, '#00d9ff'],
+        // Horizontal and vertical lane conduits
+        [wall + 8, H * 0.5, W * 0.5 - 165, H * 0.5, '#00d9ff'],
+        [W - wall - 8, H * 0.5, W * 0.5 + 165, H * 0.5, '#a855f7'],
+        [W * 0.5, wall + 8, W * 0.5, H * 0.5 - 165, '#3b82f6'],
+        [W * 0.5, H - wall - 8, W * 0.5, H * 0.5 + 165, '#3b82f6'],
+      ];
+
+      for (let i = 0; i < conduits.length; i++) {
+        const [x1, y1, x2, y2, col] = conduits[i];
+        ctx.strokeStyle = this._hexWithAlpha(col, 0.14);
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+
+        ctx.strokeStyle = this._hexWithAlpha(col, 0.28);
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+
+        // Traveling energy pulse packet along each floor conduit
+        const t = (time * 0.42 + i * 0.19) % 1;
+        const px = Utils.lerp(x1, x2, t);
+        const py = Utils.lerp(y1, y2, t);
+        ctx.fillStyle = this._hexWithAlpha(col, 0.72);
+        ctx.shadowColor = col;
+        ctx.shadowBlur = 10;
+        ctx.beginPath();
+        ctx.arc(px, py, 2.8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.shadowBlur = 0;
+      }
+
+      // Subtle central octagon floor deck emblem
+      ctx.save();
+      ctx.translate(W * 0.5, H * 0.5);
+      this._regularPolyPath(ctx, 8, 134);
+      ctx.fillStyle = 'rgba(10, 18, 42, 0.52)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(0, 217, 255, 0.16)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      this._regularPolyPath(ctx, 8, 112);
+      ctx.strokeStyle = 'rgba(168, 85, 247, 0.13)';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+
+      // Inner crosshair floor stencil
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.12)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(-48, 0);
+      ctx.lineTo(-18, 0);
+      ctx.moveTo(18, 0);
+      ctx.lineTo(48, 0);
+      ctx.moveTo(0, -48);
+      ctx.lineTo(0, -18);
+      ctx.moveTo(0, 18);
+      ctx.lineTo(0, 48);
+      ctx.stroke();
+      ctx.restore();
+
+      // Sector floor stencil codes for spatial orientation
+      ctx.font = "700 10px 'Orbitron', sans-serif";
+      ctx.fillStyle = 'rgba(148, 178, 224, 0.16)';
+      ctx.textAlign = 'left';
+      ctx.fillText('SECTOR // A-01', wall + 34, wall + 42);
+      ctx.fillText('SECTOR // C-03', wall + 34, H - wall - 32);
+      ctx.textAlign = 'right';
+      ctx.fillText('SECTOR // B-02', W - wall - 34, wall + 42);
+      ctx.fillText('SECTOR // D-04', W - wall - 34, H - wall - 32);
+      ctx.restore();
+
       // Tactical center arena rings
       ctx.save();
       const ringGrad = ctx.createLinearGradient(W * 0.5 - 160, H * 0.5, W * 0.5 + 160, H * 0.5);
-      ringGrad.addColorStop(0, 'rgba(0, 217, 255, 0.14)');
-      ringGrad.addColorStop(1, 'rgba(168, 85, 247, 0.14)');
+      ringGrad.addColorStop(0, 'rgba(0, 217, 255, 0.18)');
+      ringGrad.addColorStop(1, 'rgba(168, 85, 247, 0.18)');
       ctx.strokeStyle = ringGrad;
-      ctx.lineWidth = 1.6;
+      ctx.lineWidth = 1.8;
       ctx.beginPath();
       ctx.arc(W * 0.5, H * 0.5, 160, 0, Math.PI * 2);
       ctx.stroke();
 
       ctx.setLineDash([10, 14]);
-      ctx.strokeStyle = 'rgba(168, 85, 247, 0.11)';
+      ctx.strokeStyle = 'rgba(168, 85, 247, 0.13)';
       ctx.beginPath();
-      ctx.arc(W * 0.5, H * 0.5, 290, time * 0.04, time * 0.04 + Math.PI * 2);
+      ctx.arc(W * 0.5, H * 0.5, 265, time * 0.04, time * 0.04 + Math.PI * 2);
       ctx.stroke();
 
       ctx.setLineDash([4, 18]);
-      ctx.strokeStyle = 'rgba(0, 217, 255, 0.09)';
+      ctx.strokeStyle = 'rgba(0, 217, 255, 0.11)';
       ctx.beginPath();
-      ctx.arc(W * 0.5, H * 0.5, 92, -time * 0.08, -time * 0.08 + Math.PI * 2);
+      ctx.arc(W * 0.5, H * 0.5, 86, -time * 0.08, -time * 0.08 + Math.PI * 2);
       ctx.stroke();
       ctx.setLineDash([]);
       ctx.restore();
@@ -1157,28 +1303,202 @@
       }
     }
 
+    _drawObstacles(ctx, obstacles, time) {
+      if (!obstacles) return;
+      for (let i = 0; i < obstacles.length; i++) {
+        const ob = obstacles[i];
+        const accentColor = ob.accent === 'purple' ? '#a855f7' : '#00d9ff';
+        const brightColor = ob.accent === 'purple' ? '#e9d5ff' : '#a5f3fc';
+        const pulse = 0.65 + 0.35 * Math.sin(time * 3.1 + i * 1.1);
+
+        ctx.save();
+
+        // Grounded drop shadow to clearly convey elevated solid cover
+        ctx.fillStyle = 'rgba(2, 4, 12, 0.72)';
+        this._roundRectPath(ctx, ob.x + 5, ob.y + 8, ob.w, ob.h, 6);
+        ctx.fill();
+
+        // Subtle ambient rim halo onto the floor
+        ctx.shadowColor = accentColor;
+        ctx.shadowBlur = 16;
+        ctx.strokeStyle = this._hexWithAlpha(accentColor, 0.32);
+        ctx.lineWidth = 3;
+        this._roundRectPath(ctx, ob.x - 1, ob.y - 1, ob.w + 2, ob.h + 2, 6);
+        ctx.stroke();
+        ctx.shadowBlur = 0;
+
+        // Main armored body (high-contrast matte slate-indigo vs dark floor)
+        const bodyGrad = ob.kind === 'platform'
+          ? ctx.createLinearGradient(ob.x, ob.y, ob.x, ob.y + ob.h)
+          : ctx.createLinearGradient(ob.x, ob.y, ob.x + ob.w, ob.y);
+        bodyGrad.addColorStop(0, '#233056');
+        bodyGrad.addColorStop(0.5, '#19223f');
+        bodyGrad.addColorStop(1, '#111831');
+        ctx.fillStyle = bodyGrad;
+        this._roundRectPath(ctx, ob.x, ob.y, ob.w, ob.h, 6);
+        ctx.fill();
+
+        // Crisp neon outer rim
+        ctx.strokeStyle = this._hexWithAlpha(accentColor, 0.88);
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        // Top beveled inner plate
+        const inset = 6;
+        ctx.fillStyle = 'rgba(8, 13, 30, 0.58)';
+        this._roundRectPath(
+          ctx,
+          ob.x + inset,
+          ob.y + inset,
+          ob.w - inset * 2,
+          ob.h - inset * 2,
+          3
+        );
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(226, 232, 240, 0.14)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+
+        if (ob.kind === 'platform') {
+          // Horizontal energy light strip + vent slots
+          const midY = ob.y + ob.h * 0.5;
+          ctx.fillStyle = this._hexWithAlpha(accentColor, 0.35 + pulse * 0.4);
+          ctx.shadowColor = accentColor;
+          ctx.shadowBlur = 8;
+          ctx.fillRect(ob.x + 22, midY - 2, ob.w - 44, 4);
+          ctx.shadowBlur = 0;
+
+          // Bright end-cap beacon nodes
+          ctx.fillStyle = brightColor;
+          ctx.beginPath();
+          ctx.arc(ob.x + 12, midY, 2.8, 0, Math.PI * 2);
+          ctx.arc(ob.x + ob.w - 12, midY, 2.8, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          // Vertical energy rail + end-cap beacon nodes
+          const midX = ob.x + ob.w * 0.5;
+          ctx.fillStyle = this._hexWithAlpha(accentColor, 0.35 + pulse * 0.4);
+          ctx.shadowColor = accentColor;
+          ctx.shadowBlur = 8;
+          ctx.fillRect(midX - 2, ob.y + 22, 4, ob.h - 44);
+          ctx.shadowBlur = 0;
+
+          ctx.fillStyle = brightColor;
+          ctx.beginPath();
+          ctx.arc(midX, ob.y + 12, 2.8, 0, Math.PI * 2);
+          ctx.arc(midX, ob.y + ob.h - 12, 2.8, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Subtle platform code stamp
+        ctx.font = "700 8px 'Orbitron', sans-serif";
+        ctx.fillStyle = 'rgba(226, 232, 240, 0.32)';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        if (ob.kind === 'platform') {
+          ctx.fillText(ob.label, ob.x + ob.w * 0.5, ob.y + ob.h - 4.5);
+        }
+
+        ctx.restore();
+      }
+    }
+
     _drawArenaBorder(ctx, time, novaReady) {
       const W = CONFIG.ARENA_W;
       const H = CONFIG.ARENA_H;
+      const wall = CONFIG.ARENA_WALL;
+      const pulse = 0.65 + 0.35 * Math.sin(time * 3.8);
+
       ctx.save();
-      this._roundRectPath(ctx, 2, 2, W - 4, H - 4, 8);
+
+      // Solid armored perimeter walls (top, bottom, left, right)
+      ctx.fillStyle = '#0d142b';
+      ctx.fillRect(0, 0, W, wall);
+      ctx.fillRect(0, H - wall, W, wall);
+      ctx.fillRect(0, wall, wall, H - wall * 2);
+      ctx.fillRect(W - wall, wall, wall, H - wall * 2);
+
+      // Subtle inner metallic bevel ridge on walls
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(4, 4, W - 8, H - 8);
+
+      // Decorative recessed energy light strips embedded along walls
+      const drawWallLights = (count, isHorizontal) => {
+        for (let i = 0; i < count; i++) {
+          const frac = (i + 1) / (count + 1);
+          const wave = 0.45 + 0.55 * Math.sin(time * 3.4 - i * 0.9);
+          const col = novaReady
+            ? '#fbbf24'
+            : i % 2 === 0
+              ? '#00d9ff'
+              : '#a855f7';
+
+          ctx.fillStyle = this._hexWithAlpha(col, 0.45 + wave * 0.5);
+          ctx.shadowColor = col;
+          ctx.shadowBlur = 10;
+
+          if (isHorizontal) {
+            const x = wall + frac * (W - wall * 2) - 24;
+            ctx.fillRect(x, 7, 48, 4);
+            ctx.fillRect(x, H - 11, 48, 4);
+          } else {
+            const y = wall + frac * (H - wall * 2) - 22;
+            ctx.fillRect(7, y, 4, 44);
+            ctx.fillRect(W - 11, y, 4, 44);
+          }
+        }
+      };
+
+      drawWallLights(6, true);
+      drawWallLights(3, false);
+      ctx.shadowBlur = 0;
+
+      // Glowing inner perimeter boundary line (clearly separates wall & arena floor)
+      this._roundRectPath(ctx, wall, wall, W - wall * 2, H - wall * 2, 6);
       if (novaReady) {
-        const pulse = 0.5 + 0.28 * Math.sin(time * 6);
-        ctx.strokeStyle = `rgba(251, 191, 36, ${pulse})`;
-        ctx.lineWidth = 2.6;
+        ctx.strokeStyle = `rgba(251, 191, 36, ${0.65 + 0.3 * Math.sin(time * 6)})`;
+        ctx.lineWidth = 3;
         ctx.shadowColor = CONFIG.COLORS.amber;
-        ctx.shadowBlur = 18;
+        ctx.shadowBlur = 20;
       } else {
         const borderGrad = ctx.createLinearGradient(0, 0, W, H);
-        borderGrad.addColorStop(0, 'rgba(0, 217, 255, 0.55)');
-        borderGrad.addColorStop(0.5, 'rgba(59, 130, 246, 0.32)');
-        borderGrad.addColorStop(1, 'rgba(168, 85, 247, 0.58)');
+        borderGrad.addColorStop(0, 'rgba(0, 217, 255, 0.85)');
+        borderGrad.addColorStop(0.5, 'rgba(59, 130, 246, 0.65)');
+        borderGrad.addColorStop(1, 'rgba(168, 85, 247, 0.88)');
         ctx.strokeStyle = borderGrad;
-        ctx.lineWidth = 2;
+        ctx.lineWidth = 2.4;
         ctx.shadowColor = '#3b82f6';
-        ctx.shadowBlur = 14;
+        ctx.shadowBlur = 16;
       }
       ctx.stroke();
+      ctx.shadowBlur = 0;
+
+      // Corner structural energy pylons with pulsing circular beacons
+      const corners = [
+        [wall * 0.62, wall * 0.62, '#00d9ff'],
+        [W - wall * 0.62, wall * 0.62, '#a855f7'],
+        [wall * 0.62, H - wall * 0.62, '#a855f7'],
+        [W - wall * 0.62, H - wall * 0.62, '#00d9ff'],
+      ];
+      for (const [cx, cy, col] of corners) {
+        ctx.fillStyle = '#141d3a';
+        ctx.strokeStyle = col;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(cx, cy, 10, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = novaReady ? '#fbbf24' : col;
+        ctx.shadowColor = novaReady ? '#fbbf24' : col;
+        ctx.shadowBlur = 14;
+        ctx.beginPath();
+        ctx.arc(cx, cy, 3.8 + pulse * 1.4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.shadowBlur = 0;
+      }
+
       ctx.restore();
     }
 
@@ -2347,10 +2667,13 @@
           const ang = Math.random() * Math.PI * 2;
           const child = createEnemy(
             'shardling',
-            Utils.clamp(enemy.x + Math.cos(ang) * 18, 30, CONFIG.ARENA_W - 30),
-            Utils.clamp(enemy.y + Math.sin(ang) * 18, 30, CONFIG.ARENA_H - 30),
+            Utils.clamp(enemy.x + Math.cos(ang) * 18, CONFIG.ARENA_WALL + 16, CONFIG.ARENA_W - CONFIG.ARENA_WALL - 16),
+            Utils.clamp(enemy.y + Math.sin(ang) * 18, CONFIG.ARENA_WALL + 16, CONFIG.ARENA_H - CONFIG.ARENA_WALL - 16),
             this.wave
           );
+          for (const ob of CONFIG.ARENA_OBSTACLES) {
+            Utils.resolveCircleRect(child, ob, 2);
+          }
           child.vx = Math.cos(ang) * 180;
           child.vy = Math.sin(ang) * 180;
           this.enemies.push(child);
@@ -2695,13 +3018,18 @@
       p.x += p.vx * dt;
       p.y += p.vy * dt;
 
-      // Clamp to arena bounds
-      const minX = CONFIG.ARENA_PAD;
-      const maxX = CONFIG.ARENA_W - CONFIG.ARENA_PAD;
-      const minY = CONFIG.ARENA_PAD;
-      const maxY = CONFIG.ARENA_H - CONFIG.ARENA_PAD;
+      // Clamp to inner arena perimeter walls
+      const minX = CONFIG.ARENA_WALL + p.radius + 2;
+      const maxX = CONFIG.ARENA_W - CONFIG.ARENA_WALL - p.radius - 2;
+      const minY = CONFIG.ARENA_WALL + p.radius + 2;
+      const maxY = CONFIG.ARENA_H - CONFIG.ARENA_WALL - p.radius - 2;
       p.x = Utils.clamp(p.x, minX, maxX);
       p.y = Utils.clamp(p.y, minY, maxY);
+
+      // Resolve collisions against elevated platforms & barriers
+      for (const ob of CONFIG.ARENA_OBSTACLES) {
+        Utils.resolveCircleRect(p, ob, 1);
+      }
 
       // Primary fire
       const firing = this.input.mouseDown || this.autoFire || this.input.isDown('KeyJ');
@@ -2744,16 +3072,24 @@
     }
 
     _pickSpawnPosition(type) {
-      const margin = 56;
+      const clearance = CONFIG.ENEMIES[type].radius + 22;
+      const margin = CONFIG.ARENA_WALL + clearance;
       const p = this.player;
-      for (let tries = 0; tries < 24; tries++) {
+      for (let tries = 0; tries < 40; tries++) {
         const x = Utils.rand(margin, CONFIG.ARENA_W - margin);
         const y = Utils.rand(margin, CONFIG.ARENA_H - margin);
-        if (!p || Utils.dist(x, y, p.x, p.y) >= (type === 'boss' ? 280 : 210)) {
-          return { x, y };
+        if (p && Utils.dist(x, y, p.x, p.y) < (type === 'boss' ? 280 : 210)) continue;
+
+        let blocked = false;
+        for (const ob of CONFIG.ARENA_OBSTACLES) {
+          if (Utils.circleHitsRect(x, y, clearance, ob)) {
+            blocked = true;
+            break;
+          }
         }
+        if (!blocked) return { x, y };
       }
-      return { x: CONFIG.ARENA_W - margin, y: margin };
+      return { x: CONFIG.ARENA_W - margin, y: CONFIG.ARENA_H * 0.5 };
     }
 
     _updateEnemies(dt) {
@@ -2832,8 +3168,22 @@
           }
         }
 
-        e.x = Utils.clamp(e.x + e.vx * dt, e.radius + 8, CONFIG.ARENA_W - e.radius - 8);
-        e.y = Utils.clamp(e.y + e.vy * dt, e.radius + 8, CONFIG.ARENA_H - e.radius - 8);
+        e.x = Utils.clamp(e.x + e.vx * dt, CONFIG.ARENA_WALL + e.radius + 2, CONFIG.ARENA_W - CONFIG.ARENA_WALL - e.radius - 2);
+        e.y = Utils.clamp(e.y + e.vy * dt, CONFIG.ARENA_WALL + e.radius + 2, CONFIG.ARENA_H - CONFIG.ARENA_WALL - e.radius - 2);
+
+        // Slide enemies smoothly around platforms & cover barriers
+        for (const ob of CONFIG.ARENA_OBSTACLES) {
+          if (Utils.resolveCircleRect(e, ob, 1)) {
+            // Add slight tangential slide so chasers route cleanly around cover
+            const cx = ob.x + ob.w * 0.5;
+            const cy = ob.y + ob.h * 0.5;
+            if (ob.kind === 'platform') {
+              e.x += (e.x >= cx ? 1 : -1) * 48 * dt;
+            } else {
+              e.y += (e.y >= cy ? 1 : -1) * 48 * dt;
+            }
+          }
+        }
 
         // Contact damage against player
         const contactDist = e.radius + p.radius - 3;
@@ -2904,13 +3254,40 @@
         b.x += b.vx * dt;
         b.y += b.vy * dt;
 
+        const wallMin = CONFIG.ARENA_WALL + b.radius;
         if (
           b.life <= 0 ||
-          b.x < -20 ||
-          b.x > CONFIG.ARENA_W + 20 ||
-          b.y < -20 ||
-          b.y > CONFIG.ARENA_H + 20
+          b.x < wallMin ||
+          b.x > CONFIG.ARENA_W - wallMin ||
+          b.y < wallMin ||
+          b.y > CONFIG.ARENA_H - wallMin
         ) {
+          if (b.life > 0) {
+            this.effects.spawnSparks(
+              Utils.clamp(b.x, CONFIG.ARENA_WALL, CONFIG.ARENA_W - CONFIG.ARENA_WALL),
+              Utils.clamp(b.y, CONFIG.ARENA_WALL, CONFIG.ARENA_H - CONFIG.ARENA_WALL),
+              b.color,
+              4,
+              45,
+              150,
+              0.2,
+              1.9
+            );
+          }
+          this.projectiles.splice(i, 1);
+          continue;
+        }
+
+        // Solid impact against arena platforms & cover barriers
+        let hitObstacle = false;
+        for (const ob of CONFIG.ARENA_OBSTACLES) {
+          if (Utils.circleHitsRect(b.x, b.y, b.radius, ob)) {
+            hitObstacle = true;
+            this.effects.spawnSparks(b.x, b.y, b.color, 5, 55, 175, 0.22, 2.0);
+            break;
+          }
+        }
+        if (hitObstacle) {
           this.projectiles.splice(i, 1);
           continue;
         }
@@ -3016,8 +3393,16 @@
           pk.vy += ((p.y - pk.y) / d) * pull * dt * 6;
         }
 
-        pk.x = Utils.clamp(pk.x + pk.vx * dt, 16, CONFIG.ARENA_W - 16);
-        pk.y = Utils.clamp(pk.y + pk.vy * dt, 16, CONFIG.ARENA_H - 16);
+        pk.x = Utils.clamp(pk.x + pk.vx * dt, CONFIG.ARENA_WALL + 14, CONFIG.ARENA_W - CONFIG.ARENA_WALL - 14);
+        pk.y = Utils.clamp(pk.y + pk.vy * dt, CONFIG.ARENA_WALL + 14, CONFIG.ARENA_H - CONFIG.ARENA_WALL - 14);
+        for (const ob of CONFIG.ARENA_OBSTACLES) {
+          if (Utils.circleHitsRect(pk.x, pk.y, 12, ob)) {
+            const temp = { x: pk.x, y: pk.y, radius: 12 };
+            Utils.resolveCircleRect(temp, ob, 2);
+            pk.x = temp.x;
+            pk.y = temp.y;
+          }
+        }
 
         if (d < p.radius + 14) {
           if (pk.kind === 'health') {
