@@ -12,13 +12,23 @@
 </head>
 <body>
   <div id="app" class="app-shell">
-    <!-- Subtle ambient grid/scanline backdrop outside the arena -->
+    <!-- Ambient dark arena lighting (neon blue & electric purple) -->
     <div class="ambient-glow ambient-glow-left" aria-hidden="true"></div>
     <div class="ambient-glow ambient-glow-right" aria-hidden="true"></div>
+    <div class="ambient-glow ambient-glow-center" aria-hidden="true"></div>
+    <div class="ambient-scanlines" aria-hidden="true"></div>
 
-    <!-- Top Telemetry Bar -->
+    <!-- Top Telemetry Bar with Persistent Title -->
     <header id="hud-top" class="hud-top is-dimmed" aria-label="Game status telemetry">
       <div class="hud-group hud-vitals">
+        <div class="brand-lockup" aria-label="Pulse Warrior">
+          <span class="brand-core" aria-hidden="true"></span>
+          <span class="brand-text">
+            <span class="brand-word">PULSE</span>
+            <span class="brand-word brand-word-purple">WARRIOR</span>
+          </span>
+        </div>
+        <span class="brand-divider" aria-hidden="true"></span>
         <div class="vital-block">
           <div class="vital-label-row">
             <span class="label-chip">HULL</span>
@@ -132,9 +142,10 @@
             </div>
             <p class="menu-kicker">CYBER-ARENA COMBAT PROTOCOL</p>
             <h1 class="menu-title">
-              <span>PULSE</span>
+              <span class="title-blue">PULSE</span>
               <span class="title-accent">WARRIOR</span>
             </h1>
+            <div class="menu-title-bar" aria-hidden="true"></div>
             <p class="menu-tagline">
               Chain kinetic shockwaves, reflect plasma fire, and phase-dash through escalating synthetic swarms.
             </p>
@@ -142,7 +153,7 @@
             <div class="menu-cta-row">
               <button id="btn-start" class="btn-primary" type="button">
                 <span class="btn-primary-glow" aria-hidden="true"></span>
-                <span class="btn-primary-label">DEPLOY</span>
+                <span class="btn-primary-label">PLAY NOW</span>
               </button>
               <div class="menu-best-pill">
                 <span class="pill-label">BEST</span>

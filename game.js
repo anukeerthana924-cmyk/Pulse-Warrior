@@ -26,13 +26,15 @@
     BEST_SCORE_KEY: 'pulse_warrior_best_v1',
 
     COLORS: {
-      bgInner: '#0a1324',
-      bgOuter: '#040810',
-      gridLine: 'rgba(56, 189, 248, 0.065)',
-      gridMajor: 'rgba(56, 189, 248, 0.13)',
-      cyan: '#22d3ee',
+      bgInner: '#09112b',
+      bgMid: '#07081c',
+      bgOuter: '#030510',
+      gridLine: 'rgba(0, 217, 255, 0.06)',
+      gridMajor: 'rgba(168, 85, 247, 0.12)',
+      cyan: '#00d9ff',
       cyanBright: '#e0faff',
       cyanDeep: '#0891b2',
+      purple: '#a855f7',
       indigo: '#818cf8',
       amber: '#fbbf24',
       emerald: '#34d399',
@@ -962,8 +964,12 @@
       ctx.save();
       ctx.scale(this.dpr, this.dpr);
 
-      // Full-bleed void background
-      ctx.fillStyle = '#04070e';
+      // Full-bleed dark arena void background with subtle neon blue & purple washes
+      const outer = ctx.createLinearGradient(0, 0, this.width, this.height);
+      outer.addColorStop(0, '#020612');
+      outer.addColorStop(0.5, '#050616');
+      outer.addColorStop(1, '#0a0418');
+      ctx.fillStyle = outer;
       ctx.fillRect(0, 0, this.width, this.height);
 
       // Subtle screen shake in logical coordinates
@@ -1042,26 +1048,50 @@
       const W = CONFIG.ARENA_W;
       const H = CONFIG.ARENA_H;
 
-      // Radial void gradient
-      const bg = ctx.createRadialGradient(W * 0.5, H * 0.5, 80, W * 0.5, H * 0.5, W * 0.62);
+      // Radial dark arena core gradient
+      const bg = ctx.createRadialGradient(W * 0.5, H * 0.5, 60, W * 0.5, H * 0.5, W * 0.65);
       bg.addColorStop(0, CONFIG.COLORS.bgInner);
-      bg.addColorStop(0.6, '#060c18');
+      bg.addColorStop(0.58, CONFIG.COLORS.bgMid);
       bg.addColorStop(1, CONFIG.COLORS.bgOuter);
       ctx.fillStyle = bg;
       ctx.fillRect(0, 0, W, H);
 
-      // Faint tactical center ring
+      // Neon blue (top-left) and electric purple (bottom-right) corner arena lighting
+      const glowBlue = ctx.createRadialGradient(0, 0, 20, 0, 0, 560);
+      glowBlue.addColorStop(0, 'rgba(0, 217, 255, 0.14)');
+      glowBlue.addColorStop(0.55, 'rgba(59, 130, 246, 0.05)');
+      glowBlue.addColorStop(1, 'rgba(0, 217, 255, 0)');
+      ctx.fillStyle = glowBlue;
+      ctx.fillRect(0, 0, W, H);
+
+      const glowPurple = ctx.createRadialGradient(W, H, 20, W, H, 600);
+      glowPurple.addColorStop(0, 'rgba(168, 85, 247, 0.16)');
+      glowPurple.addColorStop(0.55, 'rgba(124, 58, 237, 0.06)');
+      glowPurple.addColorStop(1, 'rgba(168, 85, 247, 0)');
+      ctx.fillStyle = glowPurple;
+      ctx.fillRect(0, 0, W, H);
+
+      // Tactical center arena rings
       ctx.save();
-      ctx.strokeStyle = 'rgba(34, 211, 238, 0.06)';
-      ctx.lineWidth = 1.5;
+      const ringGrad = ctx.createLinearGradient(W * 0.5 - 160, H * 0.5, W * 0.5 + 160, H * 0.5);
+      ringGrad.addColorStop(0, 'rgba(0, 217, 255, 0.14)');
+      ringGrad.addColorStop(1, 'rgba(168, 85, 247, 0.14)');
+      ctx.strokeStyle = ringGrad;
+      ctx.lineWidth = 1.6;
       ctx.beginPath();
       ctx.arc(W * 0.5, H * 0.5, 160, 0, Math.PI * 2);
       ctx.stroke();
 
-      ctx.setLineDash([8, 14]);
-      ctx.strokeStyle = 'rgba(129, 140, 248, 0.08)';
+      ctx.setLineDash([10, 14]);
+      ctx.strokeStyle = 'rgba(168, 85, 247, 0.11)';
       ctx.beginPath();
       ctx.arc(W * 0.5, H * 0.5, 290, time * 0.04, time * 0.04 + Math.PI * 2);
+      ctx.stroke();
+
+      ctx.setLineDash([4, 18]);
+      ctx.strokeStyle = 'rgba(0, 217, 255, 0.09)';
+      ctx.beginPath();
+      ctx.arc(W * 0.5, H * 0.5, 92, -time * 0.08, -time * 0.08 + Math.PI * 2);
       ctx.stroke();
       ctx.setLineDash([]);
       ctx.restore();
@@ -1100,8 +1130,12 @@
               }
             }
             if (glow > 0.04) {
-              ctx.fillStyle = `rgba(34, 211, 238, ${Math.min(0.85, glow * 0.9)})`;
-              const r = 1.6 + glow * 3.4;
+              const blendBlue = (x + y) / (W + H);
+              const red = Math.round(Utils.lerp(0, 168, blendBlue));
+              const green = Math.round(Utils.lerp(217, 85, blendBlue));
+              const blue = Math.round(Utils.lerp(255, 247, blendBlue));
+              ctx.fillStyle = `rgba(${red}, ${green}, ${blue}, ${Math.min(0.88, glow * 0.92)})`;
+              const r = 1.6 + glow * 3.6;
               ctx.beginPath();
               ctx.arc(x, y, r, 0, Math.PI * 2);
               ctx.fill();
@@ -1129,14 +1163,20 @@
       ctx.save();
       this._roundRectPath(ctx, 2, 2, W - 4, H - 4, 8);
       if (novaReady) {
-        const pulse = 0.45 + 0.25 * Math.sin(time * 6);
+        const pulse = 0.5 + 0.28 * Math.sin(time * 6);
         ctx.strokeStyle = `rgba(251, 191, 36, ${pulse})`;
-        ctx.lineWidth = 2.5;
+        ctx.lineWidth = 2.6;
         ctx.shadowColor = CONFIG.COLORS.amber;
-        ctx.shadowBlur = 16;
+        ctx.shadowBlur = 18;
       } else {
-        ctx.strokeStyle = 'rgba(34, 211, 238, 0.26)';
-        ctx.lineWidth = 1.5;
+        const borderGrad = ctx.createLinearGradient(0, 0, W, H);
+        borderGrad.addColorStop(0, 'rgba(0, 217, 255, 0.55)');
+        borderGrad.addColorStop(0.5, 'rgba(59, 130, 246, 0.32)');
+        borderGrad.addColorStop(1, 'rgba(168, 85, 247, 0.58)');
+        ctx.strokeStyle = borderGrad;
+        ctx.lineWidth = 2;
+        ctx.shadowColor = '#3b82f6';
+        ctx.shadowBlur = 14;
       }
       ctx.stroke();
       ctx.restore();
@@ -1739,6 +1779,10 @@
       this.input.attach();
       this.renderer.resize();
       window.addEventListener('resize', () => this.renderer.resize());
+      if (typeof ResizeObserver !== 'undefined' && this.dom.shell) {
+        this._resizeObserver = new ResizeObserver(() => this.renderer.resize());
+        this._resizeObserver.observe(this.dom.shell);
+      }
 
       this._syncBestScoreUI();
       this._setMode('MENU');
@@ -1919,7 +1963,7 @@
           alpha: Utils.rand(0.18, 0.55),
           twinkle: Utils.rand(1.2, 3.2),
           phase: Math.random() * Math.PI * 2,
-          color: Math.random() < 0.72 ? 'rgba(34, 211, 238, ALPHA)' : 'rgba(129, 140, 248, ALPHA)',
+          color: Math.random() < 0.56 ? 'rgba(0, 217, 255, ALPHA)' : 'rgba(168, 85, 247, ALPHA)',
         });
       }
       return motes;
