@@ -65,7 +65,11 @@
       maxHp: 100,
       maxShield: 60,
       maxEnergy: 100,
-      energyRegen: 22,
+      startEnergy: 50,
+      energyRegen: 0, // Energy charges strictly by staying near dangerous enemies
+      chargeRadius: 195,
+      chargeRatePerEnemy: 22,
+      chargeRateMax: 52,
       pulseEnergyCost: 24,
       dashEnergyCost: 18,
       fireCooldown: 0.145,
@@ -541,6 +545,11 @@
       this._tone('triangle', 1120, 660, 0.09, 0.12);
     }
 
+    chargeTick(ratio) {
+      const base = 320 + ratio * 260;
+      this._tone('sine', base, base * 1.18, 0.11, 0.085);
+    }
+
     pickup(combo) {
       const semitone = Math.min(12, combo - 1);
       const base = 520 * Math.pow(2, semitone / 12);
@@ -992,9 +1001,15 @@
       hp: base.maxHp,
       health: base.maxHp,
       maxHp: base.maxHp,
-      energy: base.maxEnergy,
+      energy: base.startEnergy,
       maxEnergy: base.maxEnergy,
       energyRegen: base.energyRegen,
+      chargeRadius: base.chargeRadius,
+      chargeRate: 0,
+      chargeRateMult: 1,
+      isCharging: false,
+      chargeSources: [],
+      chargeAudioTimer: 0,
       shield: 20,
       maxShield: 20,
       shieldRegenDelay: 4.5,
@@ -1186,6 +1201,11 @@
 
       // Dash afterimages
       this._drawAfterimages(ctx);
+
+      // Proximity danger-charge field & energy siphon tethers (core Pulse Warrior mechanic)
+      if (state.mode === 'PLAYING' && state.player) {
+        this._drawChargeLinks(ctx, state.player, state.time);
+      }
 
       // Enemies + telegraph lines
       this._drawEnemies(ctx, state.enemies, state.time);
@@ -1745,6 +1765,83 @@
         ctx.strokeStyle = '#ffffff';
         ctx.lineWidth = 1;
         ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    _drawChargeLinks(ctx, p, time) {
+      if (!p) return;
+      const charging = p.isCharging && p.chargeSources && p.chargeSources.length > 0;
+
+      // Diegetic proximity charge zone ring around the Pulse Warrior
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.setLineDash(charging ? [12, 8] : [6, 14]);
+      ctx.lineDashOffset = charging ? -time * 52 : -time * 12;
+      if (charging) {
+        const ringGrad = ctx.createLinearGradient(-p.chargeRadius, 0, p.chargeRadius, 0);
+        ringGrad.addColorStop(0, 'rgba(0, 217, 255, 0.55)');
+        ringGrad.addColorStop(0.5, 'rgba(168, 85, 247, 0.62)');
+        ringGrad.addColorStop(1, 'rgba(0, 217, 255, 0.55)');
+        ctx.strokeStyle = ringGrad;
+        ctx.lineWidth = 2.0;
+        ctx.shadowColor = '#00d9ff';
+        ctx.shadowBlur = 12;
+      } else {
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.14)';
+        ctx.lineWidth = 1.2;
+      }
+      ctx.beginPath();
+      ctx.arc(0, 0, p.chargeRadius, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+
+      if (!charging) return;
+
+      // Draw animated energy siphon beams from each nearby dangerous enemy into the warrior
+      for (let i = 0; i < p.chargeSources.length; i++) {
+        const e = p.chargeSources[i];
+        const dx = p.x - e.x;
+        const dy = p.y - e.y;
+        const len = Math.hypot(dx, dy) || 1;
+        const nx = -dy / len;
+        const ny = dx / len;
+        const wave = Math.sin(time * 14 + i * 2.1) * 14;
+        const cpx = (e.x + p.x) * 0.5 + nx * wave;
+        const cpy = (e.y + p.y) * 0.5 + ny * wave;
+
+        ctx.save();
+        const beamGrad = ctx.createLinearGradient(e.x, e.y, p.x, p.y);
+        beamGrad.addColorStop(0, this._hexWithAlpha(e.color, 0.72));
+        beamGrad.addColorStop(0.5, 'rgba(168, 85, 247, 0.8)');
+        beamGrad.addColorStop(1, 'rgba(0, 217, 255, 0.92)');
+
+        ctx.strokeStyle = beamGrad;
+        ctx.lineWidth = 2.6;
+        ctx.shadowColor = '#00d9ff';
+        ctx.shadowBlur = 12;
+        ctx.beginPath();
+        ctx.moveTo(e.x, e.y);
+        ctx.quadraticCurveTo(cpx, cpy, p.x, p.y);
+        ctx.stroke();
+
+        // Crisp inner core filament
+        ctx.strokeStyle = 'rgba(224, 250, 255, 0.75)';
+        ctx.lineWidth = 1.0;
+        ctx.stroke();
+
+        // Animated energy pulse orb traveling from enemy -> Pulse Warrior
+        const t = (time * 1.9 + i * 0.37) % 1;
+        const inv = 1 - t;
+        const ox = inv * inv * e.x + 2 * inv * t * cpx + t * t * p.x;
+        const oy = inv * inv * e.y + 2 * inv * t * cpy + t * t * p.y;
+        ctx.fillStyle = '#e0faff';
+        ctx.shadowColor = '#00d9ff';
+        ctx.shadowBlur = 10;
+        ctx.beginPath();
+        ctx.arc(ox, oy, 3.6, 0, Math.PI * 2);
+        ctx.fill();
         ctx.restore();
       }
     }
@@ -3439,9 +3536,45 @@
         }
       }
 
-      // Passive Energy core regeneration
-      if (p.energy < p.maxEnergy) {
-        p.energy = Math.min(p.maxEnergy, p.energy + p.energyRegen * dt);
+      // Core signature mechanic: charge Energy ONLY while staying near dangerous enemies
+      const chargeSources = [];
+      let rawChargeRate = 0;
+      const chargeR = p.chargeRadius;
+
+      for (let i = 0; i < this.enemies.length; i++) {
+        const e = this.enemies[i];
+        const edgeDist = Utils.dist(p.x, p.y, e.x, e.y) - e.radius;
+        if (edgeDist <= chargeR) {
+          chargeSources.push(e);
+          const proximityFactor = Utils.lerp(1.25, 0.65, Utils.clamp(edgeDist / chargeR, 0, 1));
+          const dangerMult = e.type === 'boss'
+            ? 1.75
+            : e.type === 'bulwark' || e.type === 'charger'
+              ? 1.35
+              : 1.0;
+          rawChargeRate += CONFIG.PLAYER.chargeRatePerEnemy * proximityFactor * dangerMult;
+        }
+      }
+
+      p.chargeSources = chargeSources;
+      if (chargeSources.length > 0) {
+        const cappedRate = Math.min(CONFIG.PLAYER.chargeRateMax, rawChargeRate) * p.chargeRateMult;
+        p.isCharging = true;
+        p.chargeRate = cappedRate;
+        if (p.energy < p.maxEnergy) {
+          p.energy = Math.min(p.maxEnergy, p.energy + cappedRate * dt);
+          p.novaCharge = Math.min(CONFIG.PLAYER.novaChargeNeeded, p.novaCharge + cappedRate * 0.14 * dt * p.novaChargeMult);
+        }
+        p.chargeAudioTimer -= dt;
+        if (p.chargeAudioTimer <= 0 && p.energy < p.maxEnergy) {
+          p.chargeAudioTimer = 0.28;
+          this.sound.chargeTick(p.energy / p.maxEnergy);
+        }
+      } else {
+        // Immediately stop charging when the player moves outside the danger zone
+        p.isCharging = false;
+        p.chargeRate = 0;
+        p.chargeAudioTimer = 0;
       }
 
       // Aim & facing direction
@@ -4159,12 +4292,19 @@
       this.dom.cdNova.textContent = novaReady ? 'READY' : `${novaPct}%`;
       this.dom.barNova.style.width = `${novaPct}%`;
 
-      // Core Energy bar readout
+      // Core Energy bar readout (live charging rate when near dangerous enemies)
       if (this.dom.energyText && this.dom.barEnergy) {
         const energyPct = Utils.clamp((p.energy / p.maxEnergy) * 100, 0, 100);
-        this.dom.energyText.textContent = `${Math.floor(p.energy)} / ${p.maxEnergy}`;
+        if (p.isCharging && p.energy < p.maxEnergy) {
+          this.dom.energyText.textContent = `+${Math.round(p.chargeRate)}/s · ${Math.floor(p.energy)}`;
+        } else if (p.isCharging && p.energy >= p.maxEnergy) {
+          this.dom.energyText.textContent = `MAX · ${Math.floor(p.energy)}`;
+        } else {
+          this.dom.energyText.textContent = `${Math.floor(p.energy)} / ${p.maxEnergy}`;
+        }
         this.dom.barEnergy.style.width = `${energyPct}%`;
         this.dom.energyCard.classList.toggle('is-ready', p.energy >= CONFIG.PLAYER.pulseEnergyCost);
+        this.dom.energyCard.classList.toggle('is-charging', p.isCharging);
       }
 
       // Mini telemetry

@@ -1572,6 +1572,25 @@ kbd {
   box-shadow: 0 0 12px rgba(0, 217, 255, 0.55);
 }
 
+.energy-card.is-charging {
+  border-color: rgba(0, 217, 255, 0.92);
+  box-shadow:
+    0 0 22px rgba(0, 217, 255, 0.42),
+    0 0 26px rgba(168, 85, 247, 0.36),
+    inset 0 0 14px rgba(0, 217, 255, 0.14);
+  animation: energy-siphon-pulse 0.85s ease-in-out infinite alternate;
+}
+
+.energy-card.is-charging .ability-status {
+  color: #fde047;
+  text-shadow: 0 0 10px rgba(250, 204, 21, 0.65);
+}
+
+@keyframes energy-siphon-pulse {
+  from { box-shadow: 0 0 16px rgba(0, 217, 255, 0.32), 0 0 18px rgba(168, 85, 247, 0.25); }
+  to { box-shadow: 0 0 26px rgba(0, 217, 255, 0.56), 0 0 32px rgba(168, 85, 247, 0.48); }
+}
+
 .telemetry-mini {
   display: flex;
   align-items: center;
