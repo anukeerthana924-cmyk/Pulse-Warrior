@@ -58,9 +58,10 @@
 
     PLAYER: {
       radius: 17,
-      speed: 355,
-      accel: 16,
-      friction: 10.5,
+      speed: 375,
+      accel: 19,
+      turnAccel: 28,
+      friction: 13.5,
       maxHp: 100,
       maxShield: 60,
       maxEnergy: 100,
@@ -311,6 +312,10 @@
     lerp(a, b, t) {
       return a + (b - a) * t;
     },
+    lerpAngle(a, b, t) {
+      let diff = ((b - a + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+      return a + diff * t;
+    },
     rand(min, max) {
       return min + Math.random() * (max - min);
     },
@@ -558,6 +563,8 @@
       this.canvas = canvas;
       this.mapper = mapper;
       this.keys = new Set();
+      this.axisHistoryX = [];
+      this.axisHistoryY = [];
       this.mouseX = CONFIG.ARENA_W * 0.5 + 120;
       this.mouseY = CONFIG.ARENA_H * 0.5;
       this.mouseDown = false;
@@ -588,6 +595,8 @@
 
     clear() {
       this.keys.clear();
+      this.axisHistoryX.length = 0;
+      this.axisHistoryY.length = 0;
       this.mouseDown = false;
     }
 
@@ -598,10 +607,30 @@
     getMoveVector() {
       let x = 0;
       let y = 0;
-      if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) y -= 1;
-      if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) y += 1;
-      if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) x -= 1;
-      if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) x += 1;
+      const left = this.keys.has('KeyA') || this.keys.has('ArrowLeft');
+      const right = this.keys.has('KeyD') || this.keys.has('ArrowRight');
+      const up = this.keys.has('KeyW') || this.keys.has('ArrowUp');
+      const down = this.keys.has('KeyS') || this.keys.has('ArrowDown');
+
+      // Last-key-wins resolution prevents dead-stops during rapid strafe flips
+      if (left && right) {
+        const lastX = this.axisHistoryX[this.axisHistoryX.length - 1];
+        x = lastX === 'left' ? -1 : 1;
+      } else if (left) {
+        x = -1;
+      } else if (right) {
+        x = 1;
+      }
+
+      if (up && down) {
+        const lastY = this.axisHistoryY[this.axisHistoryY.length - 1];
+        y = lastY === 'up' ? -1 : 1;
+      } else if (up) {
+        y = -1;
+      } else if (down) {
+        y = 1;
+      }
+
       const len = Math.hypot(x, y);
       if (len > 0) {
         x /= len;
@@ -623,6 +652,22 @@
       }
 
       const wasDown = this.keys.has(code);
+      if (!wasDown) {
+        if (code === 'KeyA' || code === 'ArrowLeft') {
+          this.axisHistoryX = this.axisHistoryX.filter((v) => v !== 'left');
+          this.axisHistoryX.push('left');
+        } else if (code === 'KeyD' || code === 'ArrowRight') {
+          this.axisHistoryX = this.axisHistoryX.filter((v) => v !== 'right');
+          this.axisHistoryX.push('right');
+        } else if (code === 'KeyW' || code === 'ArrowUp') {
+          this.axisHistoryY = this.axisHistoryY.filter((v) => v !== 'up');
+          this.axisHistoryY.push('up');
+        } else if (code === 'KeyS' || code === 'ArrowDown') {
+          this.axisHistoryY = this.axisHistoryY.filter((v) => v !== 'down');
+          this.axisHistoryY.push('down');
+        }
+      }
+
       this.keys.add(code);
 
       if (!wasDown && this.listeners.action) {
@@ -631,7 +676,25 @@
     }
 
     _handleKeyUp(e) {
-      this.keys.delete(e.code);
+      const code = e.code;
+      this.keys.delete(code);
+      if (code === 'KeyA' || code === 'ArrowLeft') {
+        if (!this.keys.has('KeyA') && !this.keys.has('ArrowLeft')) {
+          this.axisHistoryX = this.axisHistoryX.filter((v) => v !== 'left');
+        }
+      } else if (code === 'KeyD' || code === 'ArrowRight') {
+        if (!this.keys.has('KeyD') && !this.keys.has('ArrowRight')) {
+          this.axisHistoryX = this.axisHistoryX.filter((v) => v !== 'right');
+        }
+      } else if (code === 'KeyW' || code === 'ArrowUp') {
+        if (!this.keys.has('KeyW') && !this.keys.has('ArrowUp')) {
+          this.axisHistoryY = this.axisHistoryY.filter((v) => v !== 'up');
+        }
+      } else if (code === 'KeyS' || code === 'ArrowDown') {
+        if (!this.keys.has('KeyS') && !this.keys.has('ArrowDown')) {
+          this.axisHistoryY = this.axisHistoryY.filter((v) => v !== 'down');
+        }
+      }
     }
 
     _handleMouseMove(e) {
@@ -1950,9 +2013,13 @@
       // Rotate warrior sprite cleanly toward facing aim angle
       ctx.rotate(p.angle);
 
-      // Subtle forward lean during movement & weapon recoil
-      const lean = moveBlend * 2.8 - p.recoil * 3.2;
-      ctx.translate(lean, 0);
+      // Directional torso lean matched to actual velocity relative to facing angle
+      const vxLocal = p.vx * Math.cos(p.angle) + p.vy * Math.sin(p.angle);
+      const vyLocal = -p.vx * Math.sin(p.angle) + p.vy * Math.cos(p.angle);
+      const maxSpd = Math.max(1, p.speed);
+      const leanX = Utils.clamp(vxLocal / maxSpd, -1, 1) * 3.0 - p.recoil * 3.2;
+      const leanY = Utils.clamp(vyLocal / maxSpd, -1, 1) * 1.8;
+      ctx.translate(leanX, leanY);
 
       // --- 1. Trailing Energy Cape / Dual Jetpack Ribbons ---
       const capeLen = (isDashing ? 34 : 16 + moveBlend * 14) + Math.sin(animT * (moveBlend > 0.2 ? 18 : 5)) * 3.5;
@@ -3195,7 +3262,8 @@
         p.facingSign = Math.cos(p.angle) >= 0 ? 1 : -1;
       }
 
-      // Movement / Dash
+      // Movement / Dash with crisp counter-steering & smooth deceleration
+      const mv = this.input.getMoveVector();
       if (p.dashActiveTimer > 0) {
         p.dashActiveTimer -= dt;
         p.dirX = p.dashDirX;
@@ -3207,41 +3275,66 @@
           p.afterimageTimer = 0.028;
           this.effects.spawnAfterimage(p.x, p.y, p.angle, p.radius, CONFIG.COLORS.indigo);
         }
+      } else if (mv.x !== 0 || mv.y !== 0) {
+        p.dirX = mv.x;
+        p.dirY = mv.y;
+        // Smoothly rotate warrior toward travel direction when playing keyboard-only
+        if (!this.input.mouseActive) {
+          const targetAngle = Math.atan2(mv.y, mv.x);
+          p.angle = Utils.lerpAngle(p.angle, targetAngle, 1 - Math.exp(-18 * dt));
+          p.facingSign = Math.cos(p.angle) >= 0 ? 1 : -1;
+        }
+        const targetVx = mv.x * p.speed;
+        const targetVy = mv.y * p.speed;
+        // Boost acceleration when reversing direction for snappy turnaround feel
+        const reversing = p.vx * mv.x + p.vy * mv.y < 0;
+        const rate = reversing ? CONFIG.PLAYER.turnAccel : CONFIG.PLAYER.accel;
+        const blend = 1 - Math.exp(-rate * dt);
+        p.vx = Utils.lerp(p.vx, targetVx, blend);
+        p.vy = Utils.lerp(p.vy, targetVy, blend);
       } else {
-        const mv = this.input.getMoveVector();
-        if (mv.x !== 0 || mv.y !== 0) {
-          p.dirX = mv.x;
-          p.dirY = mv.y;
-          if (!this.input.mouseActive) {
-            p.angle = Math.atan2(mv.y, mv.x);
-            p.facingSign = mv.x >= 0 ? 1 : -1;
-          }
-          const targetVx = mv.x * p.speed;
-          const targetVy = mv.y * p.speed;
-          const blend = 1 - Math.exp(-CONFIG.PLAYER.accel * dt);
-          p.vx = Utils.lerp(p.vx, targetVx, blend);
-          p.vy = Utils.lerp(p.vy, targetVy, blend);
-        } else {
-          const damp = Math.exp(-CONFIG.PLAYER.friction * dt);
-          p.vx *= damp;
-          p.vy *= damp;
+        const damp = Math.exp(-CONFIG.PLAYER.friction * dt);
+        p.vx *= damp;
+        p.vy *= damp;
+        if (Math.hypot(p.vx, p.vy) < 4) {
+          p.vx = 0;
+          p.vy = 0;
         }
       }
 
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
-
-      // Clamp to inner arena perimeter walls
+      // Sub-stepped integration prevents wall/barrier tunneling during high-speed dashes
       const minX = CONFIG.ARENA_WALL + p.radius + 2;
       const maxX = CONFIG.ARENA_W - CONFIG.ARENA_WALL - p.radius - 2;
       const minY = CONFIG.ARENA_WALL + p.radius + 2;
       const maxY = CONFIG.ARENA_H - CONFIG.ARENA_WALL - p.radius - 2;
-      p.x = Utils.clamp(p.x, minX, maxX);
-      p.y = Utils.clamp(p.y, minY, maxY);
+      const totalDist = Math.hypot(p.vx * dt, p.vy * dt);
+      const subSteps = Math.max(1, Math.ceil(totalDist / 10));
+      const stepDt = dt / subSteps;
 
-      // Resolve collisions against elevated platforms & barriers
-      for (const ob of CONFIG.ARENA_OBSTACLES) {
-        Utils.resolveCircleRect(p, ob, 1);
+      for (let s = 0; s < subSteps; s++) {
+        p.x += p.vx * stepDt;
+        p.y += p.vy * stepDt;
+
+        // Strictly contain player inside arena perimeter walls and cancel outward push
+        if (p.x < minX) {
+          p.x = minX;
+          if (p.vx < 0) p.vx = 0;
+        } else if (p.x > maxX) {
+          p.x = maxX;
+          if (p.vx > 0) p.vx = 0;
+        }
+        if (p.y < minY) {
+          p.y = minY;
+          if (p.vy < 0) p.vy = 0;
+        } else if (p.y > maxY) {
+          p.y = maxY;
+          if (p.vy > 0) p.vy = 0;
+        }
+
+        // Resolve collisions against elevated platforms & barriers
+        for (const ob of CONFIG.ARENA_OBSTACLES) {
+          Utils.resolveCircleRect(p, ob, 1);
+        }
       }
 
       // Keep explicit gameplay state objects in sync
@@ -3252,20 +3345,24 @@
       p.direction.angle = p.angle;
       p.health = p.hp;
 
-      // Update idle vs movement sprite animation timers
+      // Update idle vs movement sprite animation timers (reverse stride when walking backward)
       p.animTime += dt;
       const moveSpeed = Math.hypot(p.vx, p.vy);
-      const isMoving = moveSpeed > 28;
+      const isMoving = moveSpeed > 18;
       const targetBlend = p.dashActiveTimer > 0 ? 1 : Utils.clamp(moveSpeed / Math.max(1, p.speed), 0, 1);
-      p.moveBlend = Utils.lerp(p.moveBlend, targetBlend, 1 - Math.exp(-12 * dt));
+      p.moveBlend = Utils.lerp(p.moveBlend, targetBlend, 1 - Math.exp(-14 * dt));
       p.animState = p.dashActiveTimer > 0 ? 'dash' : isMoving ? 'move' : 'idle';
 
       if (isMoving || p.dashActiveTimer > 0) {
-        p.stridePhase += dt * (p.dashActiveTimer > 0 ? 18 : 10 + targetBlend * 6);
+        const forwardDot = p.vx * Math.cos(p.angle) + p.vy * Math.sin(p.angle);
+        const strideSign = forwardDot < -10 ? -1 : 1;
+        p.stridePhase += dt * strideSign * (p.dashActiveTimer > 0 ? 18 : 10 + targetBlend * 6.5);
         p.stepSparkTimer -= dt;
         if (p.stepSparkTimer <= 0 && p.dashActiveTimer <= 0) {
-          p.stepSparkTimer = 0.14;
-          this.effects.spawnSparks(p.x, p.y + 10, 'rgba(0, 217, 255, 0.7)', 2, 20, 60, 0.22, 1.8);
+          p.stepSparkTimer = 0.13;
+          const tailX = p.x - (p.vx / Math.max(1, moveSpeed)) * 10;
+          const tailY = p.y - (p.vy / Math.max(1, moveSpeed)) * 10 + 8;
+          this.effects.spawnSparks(tailX, tailY, 'rgba(0, 217, 255, 0.72)', 2, 18, 56, 0.22, 1.8);
         }
       }
 
