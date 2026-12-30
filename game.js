@@ -93,8 +93,8 @@
       stalker: {
         name: 'Stalker',
         radius: 14,
-        hp: 40,
-        speed: 172,
+        hp: 42,
+        speed: 185,
         damage: 14,
         score: 100,
         color: '#fb7185',
@@ -105,8 +105,8 @@
       striker: {
         name: 'Striker',
         radius: 16,
-        hp: 58,
-        speed: 120,
+        hp: 60,
+        speed: 122,
         damage: 12,
         score: 175,
         color: '#e879f9',
@@ -114,14 +114,31 @@
         knockResist: 0.15,
         novaCharge: 10,
         preferredRange: 300,
-        fireInterval: 2.35,
+        fireInterval: 2.3,
         telegraphTime: 0.62,
-        projectileSpeed: 390,
+        projectileSpeed: 400,
+      },
+      charger: {
+        name: 'Charger',
+        radius: 18,
+        hp: 95,
+        speed: 115,
+        chargeSpeed: 540,
+        damage: 22,
+        score: 245,
+        color: '#facc15',
+        core: '#fef9c3',
+        knockResist: 0.38,
+        novaCharge: 13,
+        chargeCooldown: 2.8,
+        telegraphTime: 0.68,
+        chargeDuration: 0.42,
+        recoverDuration: 0.55,
       },
       splitter: {
         name: 'Splitter',
         radius: 20,
-        hp: 76,
+        hp: 80,
         speed: 112,
         damage: 18,
         score: 210,
@@ -134,7 +151,7 @@
         name: 'Shardling',
         radius: 10,
         hp: 24,
-        speed: 245,
+        speed: 255,
         damage: 9,
         score: 65,
         color: '#d946ef',
@@ -145,20 +162,20 @@
       bulwark: {
         name: 'Bulwark',
         radius: 26,
-        hp: 165,
-        speed: 92,
-        damage: 24,
-        score: 320,
+        hp: 190,
+        speed: 88,
+        damage: 25,
+        score: 340,
         color: '#f97316',
         core: '#ffedd5',
-        knockResist: 0.62,
+        knockResist: 0.65,
         novaCharge: 16,
       },
       boss: {
         name: 'APEX SENTINEL',
         radius: 46,
-        hp: 980,
-        speed: 88,
+        hp: 1020,
+        speed: 90,
         damage: 26,
         score: 2000,
         color: '#f43f5e',
@@ -1018,18 +1035,24 @@
       ? 1 + (Math.floor(wave / 5) - 1) * 0.42
       : 1 + (wave - 1) * 0.115;
     const speedScale = 1 + Math.min(0.45, (wave - 1) * 0.025);
+    const maxHp = Math.round(def.hp * hpScale);
 
     return {
       id: Math.random().toString(36).slice(2),
       type,
+      name: def.name,
+      // Explicit position, direction, health, speed & state fields
+      position: { x, y },
+      direction: { x: 1, y: 0, angle: 0 },
       x,
       y,
       vx: 0,
       vy: 0,
       angle: 0,
       radius: def.radius,
-      hp: Math.round(def.hp * hpScale),
-      maxHp: Math.round(def.hp * hpScale),
+      hp: maxHp,
+      health: maxHp,
+      maxHp,
       speed: def.speed * speedScale,
       damage: def.damage,
       score: def.score,
@@ -1037,15 +1060,21 @@
       core: def.core,
       knockResist: def.knockResist,
       novaCharge: def.novaCharge,
+      // Behavior state machine: 'chase' | 'strafe' | 'telegraph' | 'charge' | 'recover' | 'stunned'
+      state: type === 'striker' ? 'strafe' : 'chase',
+      stateTimer: 0,
+      animTime: Math.random() * Math.PI * 2,
       hitFlash: 0,
       stunTimer: 0,
-      // Ranged / AI timers
-      aiTimer: Utils.rand(0.6, 1.8),
+      // Ranged / Dash AI timers
+      aiTimer: Utils.rand(0.9, 2.0),
       telegraphTimer: 0,
       telegraphAngle: 0,
       phase: 1,
       orbitAngle: Math.random() * Math.PI * 2,
       strafeDir: Math.random() < 0.5 ? 1 : -1,
+      chargeDirX: 0,
+      chargeDirY: 0,
       chargeTimer: 0,
     };
   }
@@ -1736,50 +1765,95 @@
 
     _drawEnemies(ctx, enemies, time) {
       for (const e of enemies) {
+        const animT = e.animTime || time;
+
         // Draw telegraph laser for Striker before firing
-        if (e.type === 'striker' && e.telegraphTimer > 0) {
-          const alpha = 0.25 + 0.55 * (1 - e.telegraphTimer / CONFIG.ENEMIES.striker.telegraphTime);
+        if (e.type === 'striker' && e.state === 'telegraph' && e.telegraphTimer > 0) {
+          const alpha = 0.25 + 0.6 * (1 - e.telegraphTimer / CONFIG.ENEMIES.striker.telegraphTime);
           ctx.save();
           ctx.strokeStyle = `rgba(232, 121, 249, ${alpha})`;
-          ctx.lineWidth = 1.6;
+          ctx.lineWidth = 1.8;
           ctx.setLineDash([8, 6]);
           ctx.beginPath();
           ctx.moveTo(e.x, e.y);
           ctx.lineTo(
-            e.x + Math.cos(e.telegraphAngle) * 440,
-            e.y + Math.sin(e.telegraphAngle) * 440
+            e.x + Math.cos(e.telegraphAngle) * 460,
+            e.y + Math.sin(e.telegraphAngle) * 460
           );
           ctx.stroke();
           ctx.setLineDash([]);
           ctx.restore();
         }
 
+        // Draw glowing dash-lane warning ribbon for Charger during telegraph
+        if (e.type === 'charger' && e.state === 'telegraph' && e.telegraphTimer > 0) {
+          const prog = 1 - e.telegraphTimer / CONFIG.ENEMIES.charger.telegraphTime;
+          ctx.save();
+          ctx.translate(e.x, e.y);
+          ctx.rotate(e.telegraphAngle);
+          ctx.fillStyle = `rgba(250, 204, 21, ${0.08 + prog * 0.16})`;
+          ctx.strokeStyle = `rgba(250, 204, 21, ${0.35 + prog * 0.55})`;
+          ctx.lineWidth = 1.5;
+          ctx.fillRect(0, -e.radius * 0.72, 260, e.radius * 1.44);
+          ctx.strokeRect(0, -e.radius * 0.72, 260, e.radius * 1.44);
+          ctx.restore();
+        }
+
+        // Grounded shadow beneath each enemy for strong arena separation
+        ctx.save();
+        ctx.fillStyle = 'rgba(2, 4, 12, 0.52)';
+        ctx.beginPath();
+        ctx.ellipse(e.x, e.y + e.radius * 0.42, e.radius * 0.92, e.radius * 0.52, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
         ctx.save();
         ctx.translate(e.x, e.y);
 
         const bodyColor = e.hitFlash > 0 ? '#ffffff' : e.color;
-        const fillAlpha = e.hitFlash > 0 ? 0.95 : 0.22;
+        const fillAlpha = e.hitFlash > 0 ? 0.95 : 0.24;
 
-        ctx.shadowColor = e.color;
-        ctx.shadowBlur = e.type === 'boss' ? 24 : 12;
+        ctx.shadowColor = e.state === 'charge' ? '#fef08a' : e.color;
+        ctx.shadowBlur = e.type === 'boss' ? 24 : e.state === 'charge' ? 22 : 12;
 
         // Subtle stunned indicator ring
-        if (e.stunTimer > 0) {
-          ctx.strokeStyle = 'rgba(34, 211, 238, 0.7)';
-          ctx.lineWidth = 1.5;
+        if (e.state === 'stunned' || e.stunTimer > 0) {
+          ctx.strokeStyle = 'rgba(0, 217, 255, 0.85)';
+          ctx.lineWidth = 1.8;
           ctx.beginPath();
           ctx.arc(0, 0, e.radius + 6, time * 8, time * 8 + Math.PI * 1.35);
           ctx.stroke();
         }
 
+        // Charge recovery vulnerability pulse ring
+        if (e.type === 'charger' && e.state === 'recover') {
+          ctx.strokeStyle = 'rgba(250, 204, 21, 0.45)';
+          ctx.lineWidth = 1.5;
+          ctx.setLineDash([4, 4]);
+          ctx.beginPath();
+          ctx.arc(0, 0, e.radius + 5, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+
         ctx.rotate(e.angle);
 
         if (e.type === 'stalker') {
+          // Animated thruster flame behind Stalker
+          const flame = 6 + Math.sin(animT * 18) * 3;
+          ctx.fillStyle = 'rgba(251, 113, 133, 0.55)';
+          ctx.beginPath();
+          ctx.moveTo(-e.radius * 0.55, -4);
+          ctx.lineTo(-e.radius * 0.55 - flame, 0);
+          ctx.lineTo(-e.radius * 0.55, 4);
+          ctx.closePath();
+          ctx.fill();
+
           this._polyPath(ctx, [
-            [e.radius * 1.15, 0],
-            [-e.radius * 0.78, -e.radius * 0.85],
+            [e.radius * 1.22, 0],
+            [-e.radius * 0.78, -e.radius * 0.9],
             [-e.radius * 0.35, 0],
-            [-e.radius * 0.78, e.radius * 0.85],
+            [-e.radius * 0.78, e.radius * 0.9],
           ]);
           ctx.fillStyle = this._hexWithAlpha(bodyColor, fillAlpha);
           ctx.fill();
@@ -1789,15 +1863,15 @@
 
           ctx.fillStyle = e.core;
           ctx.beginPath();
-          ctx.arc(2, 0, 3.2, 0, Math.PI * 2);
+          ctx.arc(2.5, 0, 3.2, 0, Math.PI * 2);
           ctx.fill();
         } else if (e.type === 'striker') {
-          // Diamond chassis + twin prongs
+          // Diamond sniper chassis + charging core & twin emitter prongs
           this._polyPath(ctx, [
-            [e.radius * 1.1, 0],
-            [0, -e.radius * 0.9],
+            [e.radius * 1.12, 0],
+            [0, -e.radius * 0.92],
             [-e.radius * 0.95, 0],
-            [0, e.radius * 0.9],
+            [0, e.radius * 0.92],
           ]);
           ctx.fillStyle = this._hexWithAlpha(bodyColor, fillAlpha);
           ctx.fill();
@@ -1805,16 +1879,56 @@
           ctx.lineWidth = 2.2;
           ctx.stroke();
 
+          const chargeR = e.state === 'telegraph' ? 4.8 + Math.sin(animT * 28) * 1.2 : 3.2;
+          ctx.fillStyle = e.state === 'telegraph' ? '#ffffff' : e.core;
+          ctx.beginPath();
+          ctx.arc(1, 0, chargeR, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.strokeStyle = e.core;
+          ctx.lineWidth = 2.1;
+          ctx.beginPath();
+          ctx.moveTo(4, -6);
+          ctx.lineTo(e.radius + 6, -3);
+          ctx.moveTo(4, 6);
+          ctx.lineTo(e.radius + 6, 3);
+          ctx.stroke();
+        } else if (e.type === 'charger') {
+          // Heavy armored battering ram arrowhead with twin booster vents
+          if (e.state === 'charge') {
+            ctx.fillStyle = 'rgba(250, 204, 21, 0.7)';
+            ctx.beginPath();
+            ctx.moveTo(-e.radius * 0.8, -8);
+            ctx.lineTo(-e.radius * 0.8 - 22 - Math.random() * 10, 0);
+            ctx.lineTo(-e.radius * 0.8, 8);
+            ctx.closePath();
+            ctx.fill();
+          }
+
+          this._polyPath(ctx, [
+            [e.radius * 1.28, 0],
+            [e.radius * 0.12, -e.radius * 0.95],
+            [-e.radius * 0.9, -e.radius * 0.72],
+            [-e.radius * 0.62, 0],
+            [-e.radius * 0.9, e.radius * 0.72],
+            [e.radius * 0.12, e.radius * 0.95],
+          ]);
+          ctx.fillStyle = this._hexWithAlpha(bodyColor, e.state === 'charge' ? 0.52 : 0.26);
+          ctx.fill();
+          ctx.strokeStyle = bodyColor;
+          ctx.lineWidth = 2.6;
+          ctx.stroke();
+
+          // Reinforced amber ram chevrons
           ctx.strokeStyle = e.core;
           ctx.lineWidth = 2;
           ctx.beginPath();
-          ctx.moveTo(4, -6);
-          ctx.lineTo(e.radius + 5, -3);
-          ctx.moveTo(4, 6);
-          ctx.lineTo(e.radius + 5, 3);
+          ctx.moveTo(e.radius * 0.15, -e.radius * 0.45);
+          ctx.lineTo(e.radius * 0.72, 0);
+          ctx.lineTo(e.radius * 0.15, e.radius * 0.45);
           ctx.stroke();
         } else if (e.type === 'splitter') {
-          ctx.rotate(time * 1.2);
+          ctx.rotate(time * 1.25);
           this._regularPolyPath(ctx, 6, e.radius);
           ctx.fillStyle = this._hexWithAlpha(bodyColor, fillAlpha);
           ctx.fill();
@@ -1822,41 +1936,53 @@
           ctx.lineWidth = 2.4;
           ctx.stroke();
 
-          // Split fracture cross
+          // Split fracture cross + pulsing inner core
           ctx.strokeStyle = e.core;
           ctx.lineWidth = 1.6;
           ctx.beginPath();
-          ctx.moveTo(-e.radius * 0.55, 0);
-          ctx.lineTo(e.radius * 0.55, 0);
-          ctx.moveTo(0, -e.radius * 0.55);
-          ctx.lineTo(0, e.radius * 0.55);
+          ctx.moveTo(-e.radius * 0.58, 0);
+          ctx.lineTo(e.radius * 0.58, 0);
+          ctx.moveTo(0, -e.radius * 0.58);
+          ctx.lineTo(0, e.radius * 0.58);
           ctx.stroke();
+
+          ctx.fillStyle = e.core;
+          ctx.beginPath();
+          ctx.arc(0, 0, 3.8 + Math.sin(animT * 6) * 0.9, 0, Math.PI * 2);
+          ctx.fill();
         } else if (e.type === 'shardling') {
           this._polyPath(ctx, [
-            [e.radius * 1.2, 0],
-            [-e.radius * 0.7, -e.radius * 0.7],
-            [-e.radius * 0.7, e.radius * 0.7],
+            [e.radius * 1.25, 0],
+            [-e.radius * 0.7, -e.radius * 0.74],
+            [-e.radius * 0.7, e.radius * 0.74],
           ]);
-          ctx.fillStyle = this._hexWithAlpha(bodyColor, 0.35);
+          ctx.fillStyle = this._hexWithAlpha(bodyColor, 0.4);
           ctx.fill();
           ctx.strokeStyle = bodyColor;
           ctx.lineWidth = 2;
           ctx.stroke();
         } else if (e.type === 'bulwark') {
+          // Heavy armored octagon + counter-rotating shield plates
+          ctx.save();
+          ctx.rotate(time * 0.65);
           this._regularPolyPath(ctx, 8, e.radius);
-          ctx.fillStyle = this._hexWithAlpha(bodyColor, 0.25);
+          ctx.fillStyle = this._hexWithAlpha(bodyColor, 0.28);
           ctx.fill();
           ctx.strokeStyle = bodyColor;
-          ctx.lineWidth = 3.2;
+          ctx.lineWidth = 3.4;
           ctx.stroke();
+          ctx.restore();
 
-          // Inner armor core
-          this._regularPolyPath(ctx, 4, e.radius * 0.52);
-          ctx.fillStyle = e.hitFlash > 0 ? '#ffffff' : 'rgba(249, 115, 22, 0.55)';
+          // Corner armor rivets
+          ctx.save();
+          ctx.rotate(-time * 0.55);
+          this._regularPolyPath(ctx, 4, e.radius * 0.54);
+          ctx.fillStyle = e.hitFlash > 0 ? '#ffffff' : 'rgba(249, 115, 22, 0.58)';
           ctx.fill();
           ctx.strokeStyle = e.core;
-          ctx.lineWidth = 1.5;
+          ctx.lineWidth = 1.6;
           ctx.stroke();
+          ctx.restore();
         } else if (e.type === 'boss') {
           // Outer rotating shield pylons
           ctx.rotate(-e.angle); // keep pylons on independent orbit
@@ -1868,7 +1994,7 @@
             ctx.save();
             ctx.translate(px, py);
             ctx.rotate(pa);
-            ctx.fillStyle = 'rgba(244, 63, 94, 0.32)';
+            ctx.fillStyle = 'rgba(244, 63, 94, 0.34)';
             ctx.strokeStyle = '#fda4af';
             ctx.lineWidth = 2;
             ctx.beginPath();
@@ -1881,7 +2007,7 @@
           // Boss main octagon
           ctx.rotate(time * 0.55);
           this._regularPolyPath(ctx, 8, e.radius);
-          ctx.fillStyle = e.hitFlash > 0 ? '#ffffff' : 'rgba(244, 63, 94, 0.24)';
+          ctx.fillStyle = e.hitFlash > 0 ? '#ffffff' : 'rgba(244, 63, 94, 0.26)';
           ctx.fill();
           ctx.strokeStyle = bodyColor;
           ctx.lineWidth = 3.5;
@@ -1902,14 +2028,14 @@
 
         ctx.restore();
 
-        // Compact HP arc for damaged non-boss enemies
+        // Compact HP bar for damaged non-boss enemies (always shown for heavy Bulwark/Charger when hit)
         if (e.type !== 'boss' && e.hp < e.maxHp) {
           const pct = Utils.clamp(e.hp / e.maxHp, 0, 1);
-          const barW = Math.max(22, e.radius * 1.6);
+          const barW = Math.max(24, e.radius * 1.65);
           const bx = e.x - barW * 0.5;
-          const by = e.y - e.radius - 10;
-          ctx.fillStyle = 'rgba(9, 14, 26, 0.85)';
-          ctx.fillRect(bx, by, barW, 3.5);
+          const by = e.y - e.radius - 11;
+          ctx.fillStyle = 'rgba(7, 11, 24, 0.9)';
+          ctx.fillRect(bx - 1, by - 1, barW + 2, 5.5);
           ctx.fillStyle = e.color;
           ctx.fillRect(bx, by, barW * pct, 3.5);
         }
@@ -2648,7 +2774,7 @@
         this.spawnQueue.push('boss');
         const escorts = 3 + Math.min(5, Math.floor(waveNum / 2));
         for (let i = 0; i < escorts; i++) {
-          this.spawnQueue.push(i % 2 === 0 ? 'stalker' : 'striker');
+          this.spawnQueue.push(i % 3 === 0 ? 'charger' : i % 2 === 0 ? 'stalker' : 'striker');
         }
         this._showBanner('OMEGA THREAT DETECTED', `WAVE ${Utils.padNumber(waveNum, 2)}`, true);
         this.sound.waveStart(true);
@@ -2656,15 +2782,25 @@
         const count = 5 + waveNum * 2 + Math.floor(waveNum * 0.4);
         for (let i = 0; i < count; i++) {
           const roll = Math.random();
-          if (waveNum >= 3 && roll < 0.16) {
+          if (waveNum >= 3 && roll < 0.14) {
             this.spawnQueue.push('bulwark');
-          } else if (waveNum >= 2 && roll < 0.36) {
+          } else if (waveNum >= 2 && roll < 0.30) {
+            this.spawnQueue.push('charger');
+          } else if (waveNum >= 2 && roll < 0.46) {
             this.spawnQueue.push('splitter');
-          } else if (roll < 0.6) {
+          } else if (roll < 0.72) {
             this.spawnQueue.push('striker');
           } else {
             this.spawnQueue.push('stalker');
           }
+        }
+        // Guarantee at least one Charger starting wave 2 and one Bulwark starting wave 3
+        if (waveNum === 1) {
+          this.spawnQueue.unshift('stalker', 'striker');
+        } else if (waveNum === 2 && !this.spawnQueue.includes('charger')) {
+          this.spawnQueue.push('charger');
+        } else if (waveNum >= 3 && !this.spawnQueue.includes('bulwark')) {
+          this.spawnQueue.push('bulwark');
         }
         this._showBanner(
           waveNum === 1 ? 'ARENA INITIALIZED' : 'HOSTILE WAVE INBOUND',
@@ -2878,6 +3014,7 @@
       if (idx === -1) return;
 
       enemy.hp -= amount;
+      enemy.health = Math.max(0, enemy.hp);
       enemy.hitFlash = 0.085;
       this.sound.hit();
 
@@ -3434,41 +3571,98 @@
       for (let i = 0; i < this.enemies.length; i++) {
         const e = this.enemies[i];
         e.hitFlash = Math.max(0, e.hitFlash - dt);
+        e.animTime += dt;
 
         const toPlayerAngle = Utils.angle(e.x, e.y, p.x, p.y);
         const d = Utils.dist(e.x, e.y, p.x, p.y);
 
         if (e.stunTimer > 0) {
+          e.state = 'stunned';
           e.stunTimer -= dt;
+          e.telegraphTimer = 0;
           const damp = Math.exp(-5 * dt);
           e.vx *= damp;
           e.vy *= damp;
         } else if (e.type === 'stalker' || e.type === 'shardling' || e.type === 'bulwark') {
+          e.state = 'chase';
           const desiredVx = Math.cos(toPlayerAngle) * e.speed;
           const desiredVy = Math.sin(toPlayerAngle) * e.speed;
-          const accel = e.type === 'bulwark' ? 4.2 : 6.2;
+          const accel = e.type === 'bulwark' ? 4.2 : e.type === 'shardling' ? 7.4 : 6.2;
           e.vx = Utils.lerp(e.vx, desiredVx, 1 - Math.exp(-accel * dt));
           e.vy = Utils.lerp(e.vy, desiredVy, 1 - Math.exp(-accel * dt));
           e.angle = toPlayerAngle;
         } else if (e.type === 'splitter') {
+          e.state = 'chase';
           const desiredVx = Math.cos(toPlayerAngle) * e.speed;
           const desiredVy = Math.sin(toPlayerAngle) * e.speed;
           e.vx = Utils.lerp(e.vx, desiredVx, 1 - Math.exp(-4.8 * dt));
           e.vy = Utils.lerp(e.vy, desiredVy, 1 - Math.exp(-4.8 * dt));
           e.angle = toPlayerAngle;
+        } else if (e.type === 'charger') {
+          const def = CONFIG.ENEMIES.charger;
+          if (e.state === 'telegraph') {
+            e.telegraphTimer -= dt;
+            e.vx *= Math.exp(-9 * dt);
+            e.vy *= Math.exp(-9 * dt);
+            e.angle = e.telegraphAngle;
+            if (e.telegraphTimer <= 0) {
+              e.state = 'charge';
+              e.stateTimer = def.chargeDuration;
+              e.chargeDirX = Math.cos(e.telegraphAngle);
+              e.chargeDirY = Math.sin(e.telegraphAngle);
+              e.vx = e.chargeDirX * def.chargeSpeed;
+              e.vy = e.chargeDirY * def.chargeSpeed;
+              this.effects.spawnDirectionalSparks(e.x, e.y, e.telegraphAngle + Math.PI, 0.5, e.color, 10, 90, 220, 0.25);
+            }
+          } else if (e.state === 'charge') {
+            e.stateTimer -= dt;
+            e.vx = e.chargeDirX * def.chargeSpeed;
+            e.vy = e.chargeDirY * def.chargeSpeed;
+            e.angle = e.telegraphAngle;
+            if (e.stateTimer <= 0) {
+              e.state = 'recover';
+              e.stateTimer = def.recoverDuration;
+              e.aiTimer = def.chargeCooldown;
+            }
+          } else if (e.state === 'recover') {
+            e.stateTimer -= dt;
+            e.vx *= Math.exp(-6.5 * dt);
+            e.vy *= Math.exp(-6.5 * dt);
+            e.angle = Utils.lerpAngle(e.angle, toPlayerAngle, 1 - Math.exp(-5 * dt));
+            if (e.stateTimer <= 0) {
+              e.state = 'chase';
+            }
+          } else {
+            e.state = 'chase';
+            const desiredVx = Math.cos(toPlayerAngle) * e.speed;
+            const desiredVy = Math.sin(toPlayerAngle) * e.speed;
+            e.vx = Utils.lerp(e.vx, desiredVx, 1 - Math.exp(-5.2 * dt));
+            e.vy = Utils.lerp(e.vy, desiredVy, 1 - Math.exp(-5.2 * dt));
+            e.angle = toPlayerAngle;
+
+            e.aiTimer -= dt;
+            if (e.aiTimer <= 0 && d < 420) {
+              e.state = 'telegraph';
+              e.telegraphAngle = toPlayerAngle;
+              e.telegraphTimer = def.telegraphTime;
+            }
+          }
         } else if (e.type === 'striker') {
           const def = CONFIG.ENEMIES.striker;
           e.angle = toPlayerAngle;
 
           if (e.telegraphTimer > 0) {
+            e.state = 'telegraph';
             e.telegraphTimer -= dt;
             e.vx *= Math.exp(-6 * dt);
             e.vy *= Math.exp(-6 * dt);
             if (e.telegraphTimer <= 0) {
               this._fireEnemyProjectile(e.x, e.y, e.telegraphAngle, def.projectileSpeed, 14, CONFIG.COLORS.magenta, 6.2);
               e.aiTimer = def.fireInterval;
+              e.state = 'strafe';
             }
           } else {
+            e.state = 'strafe';
             let moveAngle = toPlayerAngle + Math.PI * 0.5 * e.strafeDir;
             if (d > def.preferredRange + 70) moveAngle = toPlayerAngle;
             else if (d < def.preferredRange - 70) moveAngle = toPlayerAngle + Math.PI;
@@ -3477,11 +3671,13 @@
 
             e.aiTimer -= dt;
             if (e.aiTimer <= 0) {
+              e.state = 'telegraph';
               e.telegraphTimer = def.telegraphTime;
               e.telegraphAngle = toPlayerAngle;
             }
           }
         } else if (e.type === 'boss') {
+          e.state = e.phase >= 2 ? 'overdrive' : 'chase';
           this._updateBossAI(e, p, d, toPlayerAngle, dt);
         }
 
@@ -3503,22 +3699,55 @@
           }
         }
 
-        e.x = Utils.clamp(e.x + e.vx * dt, CONFIG.ARENA_WALL + e.radius + 2, CONFIG.ARENA_W - CONFIG.ARENA_WALL - e.radius - 2);
-        e.y = Utils.clamp(e.y + e.vy * dt, CONFIG.ARENA_WALL + e.radius + 2, CONFIG.ARENA_H - CONFIG.ARENA_WALL - e.radius - 2);
+        const eMinX = CONFIG.ARENA_WALL + e.radius + 2;
+        const eMaxX = CONFIG.ARENA_W - CONFIG.ARENA_WALL - e.radius - 2;
+        const eMinY = CONFIG.ARENA_WALL + e.radius + 2;
+        const eMaxY = CONFIG.ARENA_H - CONFIG.ARENA_WALL - e.radius - 2;
+        const nextX = e.x + e.vx * dt;
+        const nextY = e.y + e.vy * dt;
+        const hitWall = nextX < eMinX || nextX > eMaxX || nextY < eMinY || nextY > eMaxY;
+        e.x = Utils.clamp(nextX, eMinX, eMaxX);
+        e.y = Utils.clamp(nextY, eMinY, eMaxY);
+        if (hitWall && e.type === 'charger' && e.state === 'charge') {
+          e.state = 'recover';
+          e.stateTimer = CONFIG.ENEMIES.charger.recoverDuration + 0.25;
+          e.aiTimer = CONFIG.ENEMIES.charger.chargeCooldown;
+          e.vx = 0;
+          e.vy = 0;
+          this._addShake(5);
+          this.effects.spawnSparks(e.x, e.y, e.color, 10, 80, 220, 0.28, 2.5);
+        }
 
-        // Slide enemies smoothly around platforms & cover barriers
+        // Slide enemies smoothly around platforms & cover barriers (Chargers stop on heavy impact!)
         for (const ob of CONFIG.ARENA_OBSTACLES) {
           if (Utils.resolveCircleRect(e, ob, 1)) {
-            // Add slight tangential slide so chasers route cleanly around cover
-            const cx = ob.x + ob.w * 0.5;
-            const cy = ob.y + ob.h * 0.5;
-            if (ob.kind === 'platform') {
-              e.x += (e.x >= cx ? 1 : -1) * 48 * dt;
+            if (e.type === 'charger' && e.state === 'charge') {
+              e.state = 'recover';
+              e.stateTimer = CONFIG.ENEMIES.charger.recoverDuration + 0.25;
+              e.aiTimer = CONFIG.ENEMIES.charger.chargeCooldown;
+              e.vx = 0;
+              e.vy = 0;
+              this._addShake(5);
+              this.effects.spawnSparks(e.x, e.y, e.color, 10, 80, 220, 0.28, 2.5);
             } else {
-              e.y += (e.y >= cy ? 1 : -1) * 48 * dt;
+              const cx = ob.x + ob.w * 0.5;
+              const cy = ob.y + ob.h * 0.5;
+              if (ob.kind === 'platform') {
+                e.x += (e.x >= cx ? 1 : -1) * 48 * dt;
+              } else {
+                e.y += (e.y >= cy ? 1 : -1) * 48 * dt;
+              }
             }
           }
         }
+
+        // Sync explicit enemy state fields
+        e.position.x = e.x;
+        e.position.y = e.y;
+        e.direction.angle = e.angle;
+        e.direction.x = Math.cos(e.angle);
+        e.direction.y = Math.sin(e.angle);
+        e.health = e.hp;
 
         // Contact damage against player
         const contactDist = e.radius + p.radius - 3;
