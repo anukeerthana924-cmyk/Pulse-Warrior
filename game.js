@@ -101,6 +101,7 @@
         core: '#ffe4e6',
         knockResist: 0,
         novaCharge: 7,
+        detectRange: 520,
       },
       striker: {
         name: 'Striker',
@@ -113,6 +114,7 @@
         core: '#fae8ff',
         knockResist: 0.15,
         novaCharge: 10,
+        detectRange: 580,
         preferredRange: 300,
         fireInterval: 2.3,
         telegraphTime: 0.62,
@@ -130,6 +132,7 @@
         core: '#fef9c3',
         knockResist: 0.38,
         novaCharge: 13,
+        detectRange: 500,
         chargeCooldown: 2.8,
         telegraphTime: 0.68,
         chargeDuration: 0.42,
@@ -146,6 +149,7 @@
         core: '#f3e8ff',
         knockResist: 0.25,
         novaCharge: 11,
+        detectRange: 490,
       },
       shardling: {
         name: 'Shardling',
@@ -158,6 +162,7 @@
         core: '#fdf4ff',
         knockResist: 0,
         novaCharge: 4,
+        detectRange: 720,
       },
       bulwark: {
         name: 'Bulwark',
@@ -170,6 +175,7 @@
         core: '#ffedd5',
         knockResist: 0.65,
         novaCharge: 16,
+        detectRange: 470,
       },
       boss: {
         name: 'APEX SENTINEL',
@@ -182,6 +188,7 @@
         core: '#fff1f2',
         knockResist: 0.92,
         novaCharge: 40,
+        detectRange: 1600,
       },
     },
 
@@ -1060,10 +1067,18 @@
       core: def.core,
       knockResist: def.knockResist,
       novaCharge: def.novaCharge,
-      // Behavior state machine: 'chase' | 'strafe' | 'telegraph' | 'charge' | 'recover' | 'stunned'
-      state: type === 'striker' ? 'strafe' : 'chase',
+      detectRange: def.detectRange || 520,
+      // Detection & patrol state
+      aggroed: type === 'boss' || type === 'shardling',
+      alertFlash: 0,
+      patrolTargetX: Utils.clamp(x + Utils.rand(-180, 180), CONFIG.ARENA_WALL + def.radius + 20, CONFIG.ARENA_W - CONFIG.ARENA_WALL - def.radius - 20),
+      patrolTargetY: Utils.clamp(y + Utils.rand(-140, 140), CONFIG.ARENA_WALL + def.radius + 20, CONFIG.ARENA_H - CONFIG.ARENA_WALL - def.radius - 20),
+      patrolTimer: Utils.rand(1.4, 2.8),
+      // Behavior state machine: 'patrol' | 'chase' | 'strafe' | 'telegraph' | 'charge' | 'recover' | 'stunned' | 'overdrive'
+      state: type === 'boss' || type === 'shardling' ? 'chase' : 'patrol',
       stateTimer: 0,
       animTime: Math.random() * Math.PI * 2,
+      moveCycle: Math.random() * Math.PI * 2,
       hitFlash: 0,
       stunTimer: 0,
       // Ranged / Dash AI timers
@@ -1799,16 +1814,48 @@
           ctx.restore();
         }
 
+        // Subtle hover-bob + velocity-scaled squash/stretch movement animation
+        const spd = Math.hypot(e.vx, e.vy);
+        const moveRatio = Utils.clamp(spd / Math.max(1, e.speed), 0, 1.35);
+        const hoverBob = Math.sin(e.moveCycle || animT * 5) * (e.type === 'boss' ? 2.4 : 1.7 + moveRatio * 0.9);
+        const pulseScale = 1 + Math.sin((e.moveCycle || animT * 5) * 1.6) * 0.035 * Math.min(1, moveRatio);
+
         // Grounded shadow beneath each enemy for strong arena separation
         ctx.save();
         ctx.fillStyle = 'rgba(2, 4, 12, 0.52)';
         ctx.beginPath();
-        ctx.ellipse(e.x, e.y + e.radius * 0.42, e.radius * 0.92, e.radius * 0.52, 0, 0, Math.PI * 2);
+        ctx.ellipse(e.x, e.y + e.radius * 0.44, e.radius * 0.92, e.radius * 0.52, 0, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
 
         ctx.save();
-        ctx.translate(e.x, e.y);
+        ctx.translate(e.x, e.y + hoverBob);
+        ctx.scale(pulseScale, 2 - pulseScale);
+
+        // Subtle sensor arc while patrolling so players can read unaware vs aggroed enemies
+        if (e.state === 'patrol') {
+          ctx.save();
+          ctx.rotate(e.angle);
+          ctx.strokeStyle = this._hexWithAlpha(e.color, 0.16);
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.arc(0, 0, e.radius + 14, -0.45, 0.45);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Brief "!" alert indicator ring when an enemy detects the player
+        if (e.alertFlash > 0) {
+          ctx.save();
+          ctx.globalAlpha = Utils.clamp(e.alertFlash / 0.55, 0, 1);
+          ctx.font = "900 13px 'Orbitron', sans-serif";
+          ctx.textAlign = 'center';
+          ctx.fillStyle = '#fde047';
+          ctx.shadowColor = '#facc15';
+          ctx.shadowBlur = 10;
+          ctx.fillText('!', 0, -e.radius - 13);
+          ctx.restore();
+        }
 
         const bodyColor = e.hitFlash > 0 ? '#ffffff' : e.color;
         const fillAlpha = e.hitFlash > 0 ? 0.95 : 0.24;
@@ -3016,6 +3063,10 @@
       enemy.hp -= amount;
       enemy.health = Math.max(0, enemy.hp);
       enemy.hitFlash = 0.085;
+      if (!enemy.aggroed) {
+        enemy.aggroed = true;
+        enemy.alertFlash = 0.55;
+      }
       this.sound.hit();
 
       if (enemy.hp <= 0) {
@@ -3571,10 +3622,33 @@
       for (let i = 0; i < this.enemies.length; i++) {
         const e = this.enemies[i];
         e.hitFlash = Math.max(0, e.hitFlash - dt);
+        e.alertFlash = Math.max(0, e.alertFlash - dt);
         e.animTime += dt;
+
+        const currSpeed = Math.hypot(e.vx, e.vy);
+        e.moveCycle += dt * (3.2 + (currSpeed / Math.max(1, e.speed)) * 6.5);
 
         const toPlayerAngle = Utils.angle(e.x, e.y, p.x, p.y);
         const d = Utils.dist(e.x, e.y, p.x, p.y);
+
+        // Proximity detection AI with hysteresis so enemies spot and pursue the player reliably
+        if (!e.aggroed && d <= e.detectRange) {
+          e.aggroed = true;
+          e.alertFlash = 0.55;
+          e.state = e.type === 'striker' ? 'strafe' : 'chase';
+          this.effects.spawnWave(e.x, e.y, e.radius * 1.9, e.color, 1.6, 0.24);
+        } else if (
+          e.aggroed &&
+          e.type !== 'boss' &&
+          e.type !== 'shardling' &&
+          e.state !== 'charge' &&
+          e.state !== 'telegraph' &&
+          e.hp >= e.maxHp &&
+          d > e.detectRange * 1.65
+        ) {
+          e.aggroed = false;
+          e.state = 'patrol';
+        }
 
         if (e.stunTimer > 0) {
           e.state = 'stunned';
@@ -3583,6 +3657,21 @@
           const damp = Math.exp(-5 * dt);
           e.vx *= damp;
           e.vy *= damp;
+        } else if (!e.aggroed && e.state === 'patrol') {
+          // Smooth arena patrol inside inner boundaries while player is outside detect range
+          e.patrolTimer -= dt;
+          const pDist = Utils.dist(e.x, e.y, e.patrolTargetX, e.patrolTargetY);
+          if (e.patrolTimer <= 0 || pDist < 28) {
+            const pad = CONFIG.ARENA_WALL + e.radius + 26;
+            e.patrolTargetX = Utils.rand(pad, CONFIG.ARENA_W - pad);
+            e.patrolTargetY = Utils.rand(pad, CONFIG.ARENA_H - pad);
+            e.patrolTimer = Utils.rand(2.0, 4.0);
+          }
+          const patrolAng = Utils.angle(e.x, e.y, e.patrolTargetX, e.patrolTargetY);
+          const patrolSpeed = e.speed * 0.52;
+          e.vx = Utils.lerp(e.vx, Math.cos(patrolAng) * patrolSpeed, 1 - Math.exp(-3.6 * dt));
+          e.vy = Utils.lerp(e.vy, Math.sin(patrolAng) * patrolSpeed, 1 - Math.exp(-3.6 * dt));
+          e.angle = Utils.lerpAngle(e.angle, patrolAng, 1 - Math.exp(-4.5 * dt));
         } else if (e.type === 'stalker' || e.type === 'shardling' || e.type === 'bulwark') {
           e.state = 'chase';
           const desiredVx = Math.cos(toPlayerAngle) * e.speed;
@@ -3590,14 +3679,14 @@
           const accel = e.type === 'bulwark' ? 4.2 : e.type === 'shardling' ? 7.4 : 6.2;
           e.vx = Utils.lerp(e.vx, desiredVx, 1 - Math.exp(-accel * dt));
           e.vy = Utils.lerp(e.vy, desiredVy, 1 - Math.exp(-accel * dt));
-          e.angle = toPlayerAngle;
+          e.angle = Utils.lerpAngle(e.angle, toPlayerAngle, 1 - Math.exp(-10 * dt));
         } else if (e.type === 'splitter') {
           e.state = 'chase';
           const desiredVx = Math.cos(toPlayerAngle) * e.speed;
           const desiredVy = Math.sin(toPlayerAngle) * e.speed;
           e.vx = Utils.lerp(e.vx, desiredVx, 1 - Math.exp(-4.8 * dt));
           e.vy = Utils.lerp(e.vy, desiredVy, 1 - Math.exp(-4.8 * dt));
-          e.angle = toPlayerAngle;
+          e.angle = Utils.lerpAngle(e.angle, toPlayerAngle, 1 - Math.exp(-8 * dt));
         } else if (e.type === 'charger') {
           const def = CONFIG.ENEMIES.charger;
           if (e.state === 'telegraph') {
@@ -3638,7 +3727,7 @@
             const desiredVy = Math.sin(toPlayerAngle) * e.speed;
             e.vx = Utils.lerp(e.vx, desiredVx, 1 - Math.exp(-5.2 * dt));
             e.vy = Utils.lerp(e.vy, desiredVy, 1 - Math.exp(-5.2 * dt));
-            e.angle = toPlayerAngle;
+            e.angle = Utils.lerpAngle(e.angle, toPlayerAngle, 1 - Math.exp(-9 * dt));
 
             e.aiTimer -= dt;
             if (e.aiTimer <= 0 && d < 420) {
@@ -3649,7 +3738,7 @@
           }
         } else if (e.type === 'striker') {
           const def = CONFIG.ENEMIES.striker;
-          e.angle = toPlayerAngle;
+          e.angle = Utils.lerpAngle(e.angle, toPlayerAngle, 1 - Math.exp(-10 * dt));
 
           if (e.telegraphTimer > 0) {
             e.state = 'telegraph';
@@ -3699,16 +3788,61 @@
           }
         }
 
+        // Sub-stepped displacement guarantees airtight arena boundary & obstacle containment
         const eMinX = CONFIG.ARENA_WALL + e.radius + 2;
         const eMaxX = CONFIG.ARENA_W - CONFIG.ARENA_WALL - e.radius - 2;
         const eMinY = CONFIG.ARENA_WALL + e.radius + 2;
         const eMaxY = CONFIG.ARENA_H - CONFIG.ARENA_WALL - e.radius - 2;
-        const nextX = e.x + e.vx * dt;
-        const nextY = e.y + e.vy * dt;
-        const hitWall = nextX < eMinX || nextX > eMaxX || nextY < eMinY || nextY > eMaxY;
-        e.x = Utils.clamp(nextX, eMinX, eMaxX);
-        e.y = Utils.clamp(nextY, eMinY, eMaxY);
-        if (hitWall && e.type === 'charger' && e.state === 'charge') {
+        const eStepDist = Math.hypot(e.vx * dt, e.vy * dt);
+        const eSubSteps = Math.max(1, Math.ceil(eStepDist / 12));
+        const eStepDt = dt / eSubSteps;
+        let hitWall = false;
+        let hitObstacle = false;
+
+        for (let s = 0; s < eSubSteps; s++) {
+          e.x += e.vx * eStepDt;
+          e.y += e.vy * eStepDt;
+
+          if (e.x < eMinX) {
+            e.x = eMinX;
+            if (e.vx < 0) e.vx = 0;
+            hitWall = true;
+          } else if (e.x > eMaxX) {
+            e.x = eMaxX;
+            if (e.vx > 0) e.vx = 0;
+            hitWall = true;
+          }
+          if (e.y < eMinY) {
+            e.y = eMinY;
+            if (e.vy < 0) e.vy = 0;
+            hitWall = true;
+          } else if (e.y > eMaxY) {
+            e.y = eMaxY;
+            if (e.vy > 0) e.vy = 0;
+            hitWall = true;
+          }
+
+          for (const ob of CONFIG.ARENA_OBSTACLES) {
+            if (Utils.resolveCircleRect(e, ob, 1)) {
+              hitObstacle = true;
+              if (e.type !== 'charger' || e.state !== 'charge') {
+                const cx = ob.x + ob.w * 0.5;
+                const cy = ob.y + ob.h * 0.5;
+                if (ob.kind === 'platform') {
+                  e.x += (e.x >= cx ? 1 : -1) * 48 * eStepDt;
+                } else {
+                  e.y += (e.y >= cy ? 1 : -1) * 48 * eStepDt;
+                }
+              }
+            }
+          }
+        }
+
+        // Final boundary clamp after separation / obstacle sliding
+        e.x = Utils.clamp(e.x, eMinX, eMaxX);
+        e.y = Utils.clamp(e.y, eMinY, eMaxY);
+
+        if ((hitWall || hitObstacle) && e.type === 'charger' && e.state === 'charge') {
           e.state = 'recover';
           e.stateTimer = CONFIG.ENEMIES.charger.recoverDuration + 0.25;
           e.aiTimer = CONFIG.ENEMIES.charger.chargeCooldown;
@@ -3716,29 +3850,9 @@
           e.vy = 0;
           this._addShake(5);
           this.effects.spawnSparks(e.x, e.y, e.color, 10, 80, 220, 0.28, 2.5);
-        }
-
-        // Slide enemies smoothly around platforms & cover barriers (Chargers stop on heavy impact!)
-        for (const ob of CONFIG.ARENA_OBSTACLES) {
-          if (Utils.resolveCircleRect(e, ob, 1)) {
-            if (e.type === 'charger' && e.state === 'charge') {
-              e.state = 'recover';
-              e.stateTimer = CONFIG.ENEMIES.charger.recoverDuration + 0.25;
-              e.aiTimer = CONFIG.ENEMIES.charger.chargeCooldown;
-              e.vx = 0;
-              e.vy = 0;
-              this._addShake(5);
-              this.effects.spawnSparks(e.x, e.y, e.color, 10, 80, 220, 0.28, 2.5);
-            } else {
-              const cx = ob.x + ob.w * 0.5;
-              const cy = ob.y + ob.h * 0.5;
-              if (ob.kind === 'platform') {
-                e.x += (e.x >= cx ? 1 : -1) * 48 * dt;
-              } else {
-                e.y += (e.y >= cy ? 1 : -1) * 48 * dt;
-              }
-            }
-          }
+        } else if (hitWall && e.state === 'patrol') {
+          // Pick a fresh interior waypoint when bumping a perimeter wall while patrolling
+          e.patrolTimer = 0;
         }
 
         // Sync explicit enemy state fields
