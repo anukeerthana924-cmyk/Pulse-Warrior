@@ -63,6 +63,10 @@
       friction: 10.5,
       maxHp: 100,
       maxShield: 60,
+      maxEnergy: 100,
+      energyRegen: 22,
+      pulseEnergyCost: 24,
+      dashEnergyCost: 18,
       fireCooldown: 0.145,
       bulletSpeed: 900,
       bulletDamage: 22,
@@ -882,20 +886,38 @@
      ------------------------------------------------------------------------ */
   function createPlayer() {
     const base = CONFIG.PLAYER;
+    const startX = CONFIG.ARENA_W * 0.5;
+    const startY = CONFIG.ARENA_H * 0.5;
     return {
-      x: CONFIG.ARENA_W * 0.5,
-      y: CONFIG.ARENA_H * 0.5,
+      // Explicit core gameplay variables: position, direction, health, energy
+      position: { x: startX, y: startY },
+      direction: { x: 0, y: -1, angle: -Math.PI * 0.5 },
+      x: startX,
+      y: startY,
       vx: 0,
       vy: 0,
+      dirX: 0,
+      dirY: -1,
       angle: -Math.PI * 0.5,
+      facingSign: 1,
       radius: base.radius,
       speed: base.speed,
       hp: base.maxHp,
+      health: base.maxHp,
       maxHp: base.maxHp,
+      energy: base.maxEnergy,
+      maxEnergy: base.maxEnergy,
+      energyRegen: base.energyRegen,
       shield: 20,
       maxShield: 20,
       shieldRegenDelay: 4.5,
       shieldTimer: 0,
+      // Sprite animation state
+      animState: 'idle', // 'idle' | 'move' | 'dash'
+      animTime: 0,
+      stridePhase: 0,
+      moveBlend: 0,
+      stepSparkTimer: 0,
       fireCooldown: base.fireCooldown,
       fireTimer: 0,
       bulletSpeed: base.bulletSpeed,
@@ -1626,17 +1648,25 @@
         ctx.save();
         ctx.translate(a.x, a.y);
         ctx.rotate(a.angle);
-        ctx.globalAlpha = t * 0.42;
-        ctx.strokeStyle = a.color;
+        ctx.globalAlpha = t * 0.4;
         ctx.fillStyle = a.color;
-        ctx.lineWidth = 1.5;
+        ctx.shadowColor = a.color;
+        ctx.shadowBlur = 10;
+        // Warrior torso silhouette echo
         ctx.beginPath();
-        ctx.moveTo(a.radius * 1.15, 0);
-        ctx.lineTo(-a.radius * 0.85, -a.radius * 0.72);
-        ctx.lineTo(-a.radius * 0.45, 0);
-        ctx.lineTo(-a.radius * 0.85, a.radius * 0.72);
-        ctx.closePath();
+        ctx.roundRect(-7, -11, 14, 22, 6);
         ctx.fill();
+        // Pauldrons
+        ctx.beginPath();
+        ctx.arc(-1, -11, 5.2, 0, Math.PI * 2);
+        ctx.arc(-1, 11, 5.2, 0, Math.PI * 2);
+        ctx.fill();
+        // Helmet & visor streak
+        ctx.beginPath();
+        ctx.arc(3, 0, 7.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#e0faff';
+        ctx.fillRect(6, -4.5, 4, 9);
         ctx.restore();
       }
     }
@@ -1860,97 +1890,251 @@
     }
 
     _drawPlayer(ctx, p, time) {
+      const animT = p.animTime || time;
+      const moveBlend = p.moveBlend || 0;
+      const speed = Math.hypot(p.vx, p.vy);
+      const isDashing = p.dashActiveTimer > 0;
+      const novaReady = p.novaCharge >= CONFIG.PLAYER.novaChargeNeeded;
+      const mainAccent = isDashing ? '#a855f7' : novaReady ? CONFIG.COLORS.amber : CONFIG.COLORS.cyan;
+      const secondaryAccent = isDashing ? '#00d9ff' : '#a855f7';
+
       ctx.save();
       ctx.translate(p.x, p.y);
 
-      // Diegetic Pulse Wave ready halo
+      // Grounded soft shadow beneath warrior boots
+      ctx.save();
+      const shadowScale = 1 - Math.sin(animT * 3.8) * 0.04 * (1 - moveBlend);
+      ctx.fillStyle = 'rgba(2, 4, 14, 0.62)';
+      ctx.beginPath();
+      ctx.ellipse(0, 12, 16 * shadowScale, 8 * shadowScale, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Diegetic Pulse Wave ready halo / recharge arc
       if (p.pulseTimer <= 0) {
-        const pulseAlpha = 0.14 + 0.08 * Math.sin(time * 4.2);
-        ctx.strokeStyle = `rgba(34, 211, 238, ${pulseAlpha})`;
+        const pulseAlpha = 0.16 + 0.09 * Math.sin(time * 4.2);
+        ctx.strokeStyle = `rgba(0, 217, 255, ${pulseAlpha})`;
         ctx.lineWidth = 1.4;
         ctx.beginPath();
-        ctx.arc(0, 0, p.radius + 11 + Math.sin(time * 4.2) * 1.5, 0, Math.PI * 2);
+        ctx.arc(0, 0, p.radius + 12 + Math.sin(time * 4.2) * 1.4, 0, Math.PI * 2);
         ctx.stroke();
       } else {
-        // Subtle recharge arc
         const readyPct = 1 - p.pulseTimer / p.pulseCooldown;
-        ctx.strokeStyle = 'rgba(34, 211, 238, 0.22)';
-        ctx.lineWidth = 1.4;
+        ctx.strokeStyle = 'rgba(0, 217, 255, 0.25)';
+        ctx.lineWidth = 1.6;
         ctx.beginPath();
-        ctx.arc(0, 0, p.radius + 11, -Math.PI * 0.5, -Math.PI * 0.5 + readyPct * Math.PI * 2);
+        ctx.arc(0, 0, p.radius + 12, -Math.PI * 0.5, -Math.PI * 0.5 + readyPct * Math.PI * 2);
         ctx.stroke();
       }
 
       // Shield bubble aura
       if (p.shield > 0) {
         const sAlpha = 0.18 + 0.22 * (p.shield / Math.max(1, p.maxShield));
-        ctx.strokeStyle = `rgba(129, 140, 248, ${sAlpha})`;
+        ctx.strokeStyle = `rgba(168, 85, 247, ${sAlpha})`;
         ctx.lineWidth = 2;
         ctx.beginPath();
-        ctx.arc(0, 0, p.radius + 6, 0, Math.PI * 2);
+        ctx.arc(0, 0, p.radius + 7, 0, Math.PI * 2);
         ctx.stroke();
       }
 
       // Flicker during invulnerability frames
-      if (p.invulnTimer > 0 && Math.floor(time * 24) % 2 === 0 && p.dashActiveTimer <= 0) {
+      if (p.invulnTimer > 0 && Math.floor(time * 24) % 2 === 0 && !isDashing) {
         ctx.globalAlpha = 0.45;
       }
 
-      // Rotate chassis toward cursor
-      ctx.rotate(p.angle);
-      const recoilOff = -p.recoil * 4.5;
-      ctx.translate(recoilOff, 0);
+      // Idle breathing bob vs crisp running bounce
+      const idleBob = Math.sin(animT * 3.8) * 1.8 * (1 - moveBlend);
+      const runBob = Math.abs(Math.sin(p.stridePhase)) * -2.6 * moveBlend;
+      ctx.translate(0, idleBob + runBob);
 
-      // Engine glow plume when moving or dashing
-      const speed = Math.hypot(p.vx, p.vy);
-      if (speed > 25 || p.dashActiveTimer > 0) {
-        const plumeLen = p.dashActiveTimer > 0 ? 28 : Utils.clamp(speed / 24, 6, 17);
-        const plumeColor = p.dashActiveTimer > 0 ? CONFIG.COLORS.indigo : CONFIG.COLORS.cyan;
-        ctx.fillStyle = plumeColor;
-        ctx.globalAlpha = 0.65;
-        ctx.beginPath();
-        ctx.moveTo(-p.radius * 0.72, -5.5);
-        ctx.lineTo(-p.radius * 0.72 - plumeLen * Utils.rand(0.85, 1.15), 0);
-        ctx.lineTo(-p.radius * 0.72, 5.5);
-        ctx.closePath();
-        ctx.fill();
-        ctx.globalAlpha = 1;
+      // Rotate warrior sprite cleanly toward facing aim angle
+      ctx.rotate(p.angle);
+
+      // Subtle forward lean during movement & weapon recoil
+      const lean = moveBlend * 2.8 - p.recoil * 3.2;
+      ctx.translate(lean, 0);
+
+      // --- 1. Trailing Energy Cape / Dual Jetpack Ribbons ---
+      const capeLen = (isDashing ? 34 : 16 + moveBlend * 14) + Math.sin(animT * (moveBlend > 0.2 ? 18 : 5)) * 3.5;
+      const capeFlutter = Math.sin(animT * (moveBlend > 0.2 ? 16 : 4.2)) * (2.6 + moveBlend * 3.4);
+      ctx.save();
+      const capeGrad = ctx.createLinearGradient(-8, 0, -8 - capeLen, 0);
+      capeGrad.addColorStop(0, this._hexWithAlpha(secondaryAccent, 0.72));
+      capeGrad.addColorStop(0.55, this._hexWithAlpha(mainAccent, 0.36));
+      capeGrad.addColorStop(1, 'rgba(0, 217, 255, 0)');
+      ctx.fillStyle = capeGrad;
+      ctx.beginPath();
+      ctx.moveTo(-7, -8.5);
+      ctx.quadraticCurveTo(-8 - capeLen * 0.55, -10 + capeFlutter * 0.6, -8 - capeLen, -5 + capeFlutter);
+      ctx.lineTo(-8 - capeLen * 0.85, capeFlutter * 0.4);
+      ctx.lineTo(-8 - capeLen, 6 + capeFlutter * 0.85);
+      ctx.quadraticCurveTo(-8 - capeLen * 0.55, 10 + capeFlutter * 0.5, -7, 8.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+
+      // Thruster plasma exhaust flare when moving or dashing
+      if (speed > 28 || isDashing) {
+        const plumeLen = isDashing ? 26 : Utils.clamp(speed / 28, 6, 15);
+        ctx.save();
+        ctx.fillStyle = isDashing ? '#e9d5ff' : '#a5f3fc';
+        ctx.shadowColor = mainAccent;
+        ctx.shadowBlur = 12;
+        ctx.globalAlpha = isDashing ? 0.9 : 0.65;
+        for (const py of [-6.5, 6.5]) {
+          ctx.beginPath();
+          ctx.moveTo(-10, py - 2.6);
+          ctx.lineTo(-10 - plumeLen * Utils.rand(0.85, 1.15), py);
+          ctx.lineTo(-10, py + 2.6);
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.restore();
       }
 
-      // Chassis silhouette (sleek cyber fighter)
-      ctx.shadowColor = p.dashActiveTimer > 0 ? CONFIG.COLORS.indigo : CONFIG.COLORS.cyan;
-      ctx.shadowBlur = p.dashActiveTimer > 0 ? 24 : 16;
+      // --- 2. Articulated Animated Legs / Armored Boots ---
+      const strideAmp = (isDashing ? 9.5 : 7.5) * Math.max(moveBlend, isDashing ? 1 : 0);
+      const leftLegX = Math.sin(p.stridePhase) * strideAmp;
+      const rightLegX = -leftLegX;
+      const idleFootStance = 1.6 * (1 - moveBlend);
 
-      this._polyPath(ctx, [
-        [p.radius * 1.28, 0],
-        [-p.radius * 0.35, -p.radius * 0.96],
-        [-p.radius * 1.0, -p.radius * 0.65],
-        [-p.radius * 0.62, 0],
-        [-p.radius * 1.0, p.radius * 0.65],
-        [-p.radius * 0.35, p.radius * 0.96],
-      ]);
+      const drawBoot = (bx, by) => {
+        ctx.save();
+        ctx.translate(bx, by);
+        ctx.fillStyle = '#111a36';
+        ctx.strokeStyle = p.hitFlash > 0 ? '#ffffff' : mainAccent;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.roundRect(-5.5, -3.8, 12, 7.6, 3);
+        ctx.fill();
+        ctx.stroke();
+        // Glowing toe accent
+        ctx.fillStyle = '#e0faff';
+        ctx.fillRect(3.2, -2, 2.2, 4);
+        ctx.restore();
+      };
+      drawBoot(leftLegX + idleFootStance, -8.5);
+      drawBoot(rightLegX - idleFootStance, 8.5);
 
-      ctx.fillStyle = p.hitFlash > 0 ? '#fda4af' : '#0b1e30';
+      // --- 3. Armored Cyber Torso & Jetpack Back ---
+      ctx.shadowColor = mainAccent;
+      ctx.shadowBlur = isDashing ? 24 : 15;
+
+      // Jetpack spine housing
+      ctx.fillStyle = '#0e1730';
+      ctx.strokeStyle = secondaryAccent;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.roundRect(-12.5, -9, 8, 18, 3);
       ctx.fill();
-      ctx.strokeStyle = p.hitFlash > 0 ? '#ffffff' : CONFIG.COLORS.cyan;
-      ctx.lineWidth = 2.4;
       ctx.stroke();
 
-      // Accent wing stripes
-      ctx.strokeStyle = p.dashActiveTimer > 0 ? CONFIG.COLORS.indigo : '#a5f3fc';
-      ctx.lineWidth = 1.4;
+      // Main armored chestplate
+      ctx.fillStyle = p.hitFlash > 0 ? '#fda4af' : '#162447';
+      ctx.strokeStyle = p.hitFlash > 0 ? '#ffffff' : mainAccent;
+      ctx.lineWidth = 2.2;
       ctx.beginPath();
-      ctx.moveTo(4, -7);
-      ctx.lineTo(-10, -10);
-      ctx.moveTo(4, 7);
-      ctx.lineTo(-10, 10);
+      ctx.roundRect(-7, -11.5, 15.5, 23, 6);
+      ctx.fill();
       ctx.stroke();
 
-      // Glowing power core
-      ctx.fillStyle = p.novaCharge >= CONFIG.PLAYER.novaChargeNeeded ? CONFIG.COLORS.amber : CONFIG.COLORS.cyanBright;
+      // Neon Pulse Core reactor embedded on chest/shoulder line
+      const corePulse = 3.2 + Math.sin(animT * 6) * 0.5;
+      ctx.fillStyle = novaReady ? CONFIG.COLORS.amber : '#e0faff';
       ctx.beginPath();
-      ctx.arc(-1, 0, 4.6, 0, Math.PI * 2);
+      ctx.arc(0.5, 0, corePulse, 0, Math.PI * 2);
       ctx.fill();
+      ctx.shadowBlur = 0;
+
+      // --- 4. Off-Hand Stabilizer Arm & Pauldrons ---
+      const offArmSwing = Math.sin(p.stridePhase + Math.PI) * 3.8 * moveBlend;
+      ctx.save();
+      ctx.translate(offArmSwing, -13.5);
+      ctx.fillStyle = '#1b2b52';
+      ctx.strokeStyle = '#00d9ff';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.roundRect(-5, -4, 11, 7.5, 3);
+      ctx.fill();
+      ctx.stroke();
+      // Gauntlet forearm extending slightly forward
+      ctx.fillStyle = '#e0faff';
+      ctx.fillRect(4.5, -2.2, 4.5, 3.6);
+      ctx.restore();
+
+      // Left/Right angular shoulder pauldrons
+      const drawPauldron = (py, rimColor) => {
+        ctx.fillStyle = '#1f2e58';
+        ctx.strokeStyle = p.hitFlash > 0 ? '#ffffff' : rimColor;
+        ctx.lineWidth = 1.9;
+        ctx.beginPath();
+        ctx.moveTo(-6, py - 4);
+        ctx.lineTo(5, py - 5);
+        ctx.lineTo(7, py + 1.5);
+        ctx.lineTo(-5, py + 4);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      };
+      drawPauldron(-11, '#00d9ff');
+      drawPauldron(11, '#a855f7');
+
+      // --- 5. Right-Hand Pulse Rifle Weapon Arm ---
+      ctx.save();
+      const weaponSway = Math.sin(animT * 3.8) * 0.5 * (1 - moveBlend);
+      ctx.translate(3 - p.recoil * 4.2, 11.5 + weaponSway);
+      // Rifle chassis
+      ctx.fillStyle = '#0f172a';
+      ctx.strokeStyle = '#00d9ff';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.roundRect(-2, -3.6, 20, 7.2, 2.5);
+      ctx.fill();
+      ctx.stroke();
+      // Glowing plasma rail coil
+      ctx.fillStyle = '#67e8f9';
+      ctx.shadowColor = '#00d9ff';
+      ctx.shadowBlur = 8;
+      ctx.fillRect(6, -1.3, 10, 2.6);
+      // Muzzle emitter tip
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(18, 0, 2.1 + p.recoil * 2.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // --- 6. Futuristic Helmet & Glowing Visor ---
+      ctx.save();
+      ctx.translate(2.5, 0);
+      ctx.fillStyle = p.hitFlash > 0 ? '#ffffff' : '#101b36';
+      ctx.strokeStyle = p.hitFlash > 0 ? '#ffffff' : mainAccent;
+      ctx.lineWidth = 2.1;
+      ctx.beginPath();
+      ctx.arc(0, 0, 8.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Glowing cyber visor slit wrapping around front of helmet
+      ctx.fillStyle = novaReady ? '#fde68a' : '#67e8f9';
+      ctx.shadowColor = novaReady ? '#fbbf24' : '#00d9ff';
+      ctx.shadowBlur = 12;
+      ctx.beginPath();
+      ctx.arc(1.2, 0, 6.2, -0.78, 0.78);
+      ctx.arc(-0.8, 0, 4.3, 0.72, -0.72, true);
+      ctx.closePath();
+      ctx.fill();
+      ctx.shadowBlur = 0;
+
+      // Sleek helmet fin crest
+      ctx.fillStyle = '#a855f7';
+      ctx.beginPath();
+      ctx.moveTo(-7, 0);
+      ctx.lineTo(1, -2);
+      ctx.lineTo(4, 0);
+      ctx.lineTo(1, 2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
 
       ctx.restore();
     }
@@ -2169,6 +2353,9 @@
         abilityNova: document.getElementById('ability-nova'),
         cdNova: document.getElementById('cd-nova'),
         barNova: document.getElementById('bar-nova'),
+        energyCard: document.getElementById('energy-card'),
+        energyText: document.getElementById('energy-text'),
+        barEnergy: document.getElementById('bar-energy'),
         miniKills: document.getElementById('mini-kills'),
         miniDmg: document.getElementById('mini-dmg'),
         miniTier: document.getElementById('mini-tier'),
@@ -2446,7 +2633,12 @@
     triggerPulseWave() {
       const p = this.player;
       if (!p || p.pulseTimer > 0) return;
+      if (p.energy < CONFIG.PLAYER.pulseEnergyCost) {
+        this.effects.spawnText(p.x, p.y - 32, 'LOW ENERGY', CONFIG.COLORS.purple, 11);
+        return;
+      }
 
+      p.energy = Math.max(0, p.energy - CONFIG.PLAYER.pulseEnergyCost);
       p.pulseTimer = p.pulseCooldown;
       this.sound.pulse();
       this._addShake(9);
@@ -2503,7 +2695,12 @@
     triggerDash() {
       const p = this.player;
       if (!p || p.dashTimer > 0 || p.dashActiveTimer > 0) return;
+      if (p.energy < CONFIG.PLAYER.dashEnergyCost) {
+        this.effects.spawnText(p.x, p.y - 32, 'LOW ENERGY', CONFIG.COLORS.purple, 11);
+        return;
+      }
 
+      p.energy = Math.max(0, p.energy - CONFIG.PLAYER.dashEnergyCost);
       const mv = this.input.getMoveVector();
       let dx = mv.x;
       let dy = mv.y;
@@ -2640,9 +2837,10 @@
       const pts = enemy.score * this.combo;
       this.score += pts;
 
-      // Faster Pulse recharge on kills!
+      // Faster Pulse recharge & energy recovery on kills
       if (this.player) {
         this.player.pulseTimer = Math.max(0, this.player.pulseTimer - 0.22);
+        this.player.energy = Math.min(this.player.maxEnergy, this.player.energy + 4);
         this.player.novaCharge = Math.min(
           CONFIG.PLAYER.novaChargeNeeded,
           this.player.novaCharge + enemy.novaCharge * this.player.novaChargeMult
@@ -2739,6 +2937,7 @@
       }
       if (remaining > 0) {
         p.hp = Math.max(0, p.hp - remaining);
+        p.health = p.hp;
       }
 
       // Knockback nudge away from source
@@ -2985,14 +3184,22 @@
         }
       }
 
-      // Aim toward mouse
+      // Passive Energy core regeneration
+      if (p.energy < p.maxEnergy) {
+        p.energy = Math.min(p.maxEnergy, p.energy + p.energyRegen * dt);
+      }
+
+      // Aim & facing direction
       if (this.input.mouseActive) {
         p.angle = Utils.angle(p.x, p.y, this.input.mouseX, this.input.mouseY);
+        p.facingSign = Math.cos(p.angle) >= 0 ? 1 : -1;
       }
 
       // Movement / Dash
       if (p.dashActiveTimer > 0) {
         p.dashActiveTimer -= dt;
+        p.dirX = p.dashDirX;
+        p.dirY = p.dashDirY;
         p.vx = p.dashDirX * CONFIG.PLAYER.dashSpeed;
         p.vy = p.dashDirY * CONFIG.PLAYER.dashSpeed;
         p.afterimageTimer -= dt;
@@ -3003,6 +3210,12 @@
       } else {
         const mv = this.input.getMoveVector();
         if (mv.x !== 0 || mv.y !== 0) {
+          p.dirX = mv.x;
+          p.dirY = mv.y;
+          if (!this.input.mouseActive) {
+            p.angle = Math.atan2(mv.y, mv.x);
+            p.facingSign = mv.x >= 0 ? 1 : -1;
+          }
           const targetVx = mv.x * p.speed;
           const targetVy = mv.y * p.speed;
           const blend = 1 - Math.exp(-CONFIG.PLAYER.accel * dt);
@@ -3029,6 +3242,31 @@
       // Resolve collisions against elevated platforms & barriers
       for (const ob of CONFIG.ARENA_OBSTACLES) {
         Utils.resolveCircleRect(p, ob, 1);
+      }
+
+      // Keep explicit gameplay state objects in sync
+      p.position.x = p.x;
+      p.position.y = p.y;
+      p.direction.x = p.dirX;
+      p.direction.y = p.dirY;
+      p.direction.angle = p.angle;
+      p.health = p.hp;
+
+      // Update idle vs movement sprite animation timers
+      p.animTime += dt;
+      const moveSpeed = Math.hypot(p.vx, p.vy);
+      const isMoving = moveSpeed > 28;
+      const targetBlend = p.dashActiveTimer > 0 ? 1 : Utils.clamp(moveSpeed / Math.max(1, p.speed), 0, 1);
+      p.moveBlend = Utils.lerp(p.moveBlend, targetBlend, 1 - Math.exp(-12 * dt));
+      p.animState = p.dashActiveTimer > 0 ? 'dash' : isMoving ? 'move' : 'idle';
+
+      if (isMoving || p.dashActiveTimer > 0) {
+        p.stridePhase += dt * (p.dashActiveTimer > 0 ? 18 : 10 + targetBlend * 6);
+        p.stepSparkTimer -= dt;
+        if (p.stepSparkTimer <= 0 && p.dashActiveTimer <= 0) {
+          p.stepSparkTimer = 0.14;
+          this.effects.spawnSparks(p.x, p.y + 10, 'rgba(0, 217, 255, 0.7)', 2, 20, 60, 0.22, 1.8);
+        }
       }
 
       // Primary fire
@@ -3407,11 +3645,13 @@
         if (d < p.radius + 14) {
           if (pk.kind === 'health') {
             p.hp = Math.min(p.maxHp, p.hp + pk.value);
+            p.health = p.hp;
             this.sound.heal();
             this._flashVignette('flash-heal', 0.2);
             this.effects.spawnText(p.x, p.y - 24, `+${pk.value} HP`, CONFIG.COLORS.emerald, 13);
           } else {
             this.score += pk.value * this.combo;
+            p.energy = Math.min(p.maxEnergy, p.energy + 12);
             p.novaCharge = Math.min(CONFIG.PLAYER.novaChargeNeeded, p.novaCharge + 2.2 * p.novaChargeMult);
             this.sound.pickup(this.combo);
             if (this.score > this.bestScore) {
@@ -3478,6 +3718,14 @@
       this.dom.abilityNova.classList.toggle('is-ready', novaReady);
       this.dom.cdNova.textContent = novaReady ? 'READY' : `${novaPct}%`;
       this.dom.barNova.style.width = `${novaPct}%`;
+
+      // Core Energy bar readout
+      if (this.dom.energyText && this.dom.barEnergy) {
+        const energyPct = Utils.clamp((p.energy / p.maxEnergy) * 100, 0, 100);
+        this.dom.energyText.textContent = `${Math.floor(p.energy)} / ${p.maxEnergy}`;
+        this.dom.barEnergy.style.width = `${energyPct}%`;
+        this.dom.energyCard.classList.toggle('is-ready', p.energy >= CONFIG.PLAYER.pulseEnergyCost);
+      }
 
       // Mini telemetry
       this.dom.miniKills.textContent = String(this.kills);

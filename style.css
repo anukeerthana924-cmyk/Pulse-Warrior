@@ -1558,6 +1558,20 @@ kbd {
   box-shadow: 0 0 10px rgba(251, 191, 36, 0.6);
 }
 
+.energy-card.is-ready {
+  border-color: rgba(56, 189, 248, 0.62);
+  box-shadow: 0 0 16px rgba(0, 217, 255, 0.18), 0 0 14px rgba(168, 85, 247, 0.16);
+}
+
+.energy-card .ability-status {
+  color: var(--neon-blue-bright);
+}
+
+.ability-meter-energy {
+  background: linear-gradient(90deg, var(--neon-blue) 0%, #3b82f6 52%, var(--neon-purple) 100%);
+  box-shadow: 0 0 12px rgba(0, 217, 255, 0.55);
+}
+
 .telemetry-mini {
   display: flex;
   align-items: center;
