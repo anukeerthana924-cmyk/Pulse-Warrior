@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Pulse Warrior — Cyber Arena</title>
+  <meta name="description" content="A fast-paced dark futuristic 2D HTML5 arena action game featuring kinetic pulse waves, phase dashing, and escalating cyber waves." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;800;900&family=Rajdhani:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Subtle ambient grid/scanline backdrop outside the arena -->
+    <div class="ambient-glow ambient-glow-left" aria-hidden="true"></div>
+    <div class="ambient-glow ambient-glow-right" aria-hidden="true"></div>
+
+    <!-- Top Telemetry Bar -->
+    <header id="hud-top" class="hud-top is-dimmed" aria-label="Game status telemetry">
+      <div class="hud-group hud-vitals">
+        <div class="vital-block">
+          <div class="vital-label-row">
+            <span class="label-chip">HULL</span>
+            <span id="hp-text" class="vital-value">100 / 100</span>
+          </div>
+          <div class="bar-track bar-hp">
+            <div id="hp-lag" class="bar-lag"></div>
+            <div id="hp-fill" class="bar-fill"></div>
+          </div>
+        </div>
+        <div class="vital-block vital-block-sm">
+          <div class="vital-label-row">
+            <span class="label-chip label-chip-indigo">SHIELD</span>
+            <span id="shield-text" class="vital-value">0</span>
+          </div>
+          <div class="bar-track bar-shield">
+            <div id="shield-fill" class="bar-fill"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="hud-group hud-center">
+        <div class="wave-readout">
+          <span class="label-chip">WAVE</span>
+          <span id="wave-value" class="wave-number">01</span>
+          <span class="divider-dot"></span>
+          <span id="enemies-left" class="hostiles-count">00 HOSTILES</span>
+        </div>
+        <div id="combo-wrap" class="combo-wrap">
+          <span id="combo-value" class="combo-value">x1</span>
+          <div class="combo-bar-track">
+            <div id="combo-bar-fill" class="combo-bar-fill"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="hud-group hud-score">
+        <div class="score-stack">
+          <span class="label-chip">SCORE</span>
+          <span id="score-value" class="score-value">000000</span>
+        </div>
+        <div class="score-stack score-stack-best">
+          <span class="label-chip label-chip-amber">BEST</span>
+          <span id="best-value" class="best-value">000000</span>
+        </div>
+        <div class="hud-actions">
+          <button id="btn-autofire" class="icon-btn" type="button" title="Toggle Auto-Fire (T)" aria-pressed="false">
+            <span class="btn-tag">AUTO</span>
+          </button>
+          <button id="btn-mute" class="icon-btn" type="button" title="Toggle Audio (M)" aria-pressed="false" aria-label="Toggle audio">
+            <svg class="icon-svg icon-sound-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+              <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+              <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+            </svg>
+            <svg class="icon-svg icon-sound-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+              <line x1="23" y1="9" x2="17" y2="15"></line>
+              <line x1="17" y1="9" x2="23" y2="15"></line>
+            </svg>
+          </button>
+          <button id="btn-pause" class="icon-btn" type="button" title="Pause (P / Esc)" aria-label="Pause game">
+            <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+              <line x1="8" y1="5" x2="8" y2="19"></line>
+              <line x1="16" y1="5" x2="16" y2="19"></line>
+            </svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Canvas Arena Shell -->
+    <main class="arena-stage">
+      <div id="canvas-shell" class="canvas-shell">
+        <!-- Decorative chamfered corner brackets -->
+        <span class="corner-bracket cb-tl" aria-hidden="true"></span>
+        <span class="corner-bracket cb-tr" aria-hidden="true"></span>
+        <span class="corner-bracket cb-bl" aria-hidden="true"></span>
+        <span class="corner-bracket cb-br" aria-hidden="true"></span>
+
+        <canvas id="game-canvas" width="1280" height="720"></canvas>
+
+        <!-- Dynamic Feedback Vignette -->
+        <div id="hit-vignette" class="hit-vignette" aria-hidden="true"></div>
+
+        <!-- Boss Health Bar -->
+        <div id="boss-bar-wrap" class="boss-bar-wrap hidden" aria-live="polite">
+          <div class="boss-bar-meta">
+            <span id="boss-name" class="boss-name">APEX SENTINEL</span>
+            <span id="boss-subtitle" class="boss-subtitle">THREAT LEVEL OMEGA</span>
+          </div>
+          <div class="boss-track">
+            <div id="boss-hp-lag" class="boss-hp-lag"></div>
+            <div id="boss-hp-fill" class="boss-hp-fill"></div>
+          </div>
+        </div>
+
+        <!-- Transient Wave Announcement Banner -->
+        <div id="wave-banner" class="wave-banner" aria-live="polite">
+          <span id="wave-banner-kicker" class="wave-banner-kicker">SECTOR BREACH</span>
+          <span id="wave-banner-title" class="wave-banner-title">WAVE 01</span>
+        </div>
+
+        <!-- START MENU OVERLAY -->
+        <section id="overlay-menu" class="overlay overlay-menu" aria-label="Start Menu">
+          <div class="menu-card">
+            <div class="emblem-wrap" aria-hidden="true">
+              <div class="emblem-ring emblem-ring-outer"></div>
+              <div class="emblem-ring emblem-ring-inner"></div>
+              <div class="emblem-core"></div>
+            </div>
+            <p class="menu-kicker">CYBER-ARENA COMBAT PROTOCOL</p>
+            <h1 class="menu-title">
+              <span>PULSE</span>
+              <span class="title-accent">WARRIOR</span>
+            </h1>
+            <p class="menu-tagline">
+              Chain kinetic shockwaves, reflect plasma fire, and phase-dash through escalating synthetic swarms.
+            </p>
+
+            <div class="menu-cta-row">
+              <button id="btn-start" class="btn-primary" type="button">
+                <span class="btn-primary-glow" aria-hidden="true"></span>
+                <span class="btn-primary-label">DEPLOY</span>
+              </button>
+              <div class="menu-best-pill">
+                <span class="pill-label">BEST</span>
+                <span id="menu-best-value" class="pill-value">000000</span>
+              </div>
+            </div>
+
+            <div class="controls-grid" aria-label="Controls">
+              <div class="control-chip"><kbd>WASD</kbd><span>Move</span></div>
+              <div class="control-chip"><kbd>MOUSE</kbd><span>Aim &amp; Fire</span></div>
+              <div class="control-chip"><kbd>SPACE</kbd><span>Pulse Wave</span></div>
+              <div class="control-chip"><kbd>SHIFT</kbd><span>Phase Dash</span></div>
+              <div class="control-chip"><kbd>Q</kbd><span>EMP Nova</span></div>
+              <div class="control-chip"><kbd>P</kbd><span>Pause</span></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- WAVE UPGRADE OVERLAY -->
+        <section id="overlay-upgrade" class="overlay overlay-modal hidden" aria-label="Choose an upgrade">
+          <div class="modal-panel modal-panel-wide">
+            <p class="modal-kicker">WAVE CLEARED // CORE SYNC READY</p>
+            <h2 class="modal-title">SELECT AUGMENT</h2>
+            <div id="upgrade-cards" class="upgrade-cards"></div>
+            <p class="modal-hint">Press <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> or click a module to install</p>
+          </div>
+        </section>
+
+        <!-- PAUSE OVERLAY -->
+        <section id="overlay-pause" class="overlay overlay-modal hidden" aria-label="Game paused">
+          <div class="modal-panel modal-panel-compact">
+            <p class="modal-kicker">SYSTEM SUSPENDED</p>
+            <h2 class="modal-title">PAUSED</h2>
+            <div class="modal-actions-col">
+              <button id="btn-resume" class="btn-primary" type="button">
+                <span class="btn-primary-label">RESUME</span>
+              </button>
+              <button id="btn-restart-pause" class="btn-secondary" type="button">RESTART RUN</button>
+              <button id="btn-menu-pause" class="btn-ghost" type="button">RETURN TO BASE</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- GAME OVER OVERLAY -->
+        <section id="overlay-gameover" class="overlay overlay-modal hidden" aria-label="Game over summary">
+          <div class="modal-panel">
+            <p class="modal-kicker kicker-danger">HULL INTEGRITY LOST</p>
+            <h2 class="modal-title title-danger">SIGNAL LOST</h2>
+
+            <div class="go-score-hero">
+              <div class="go-hero-label-row">
+                <span>FINAL SCORE</span>
+                <span id="go-new-best" class="new-best-badge hidden">NEW RECORD</span>
+              </div>
+              <div id="go-score" class="go-hero-value">000000</div>
+            </div>
+
+            <div class="go-stats-grid">
+              <div class="go-stat">
+                <span class="go-stat-label">BEST</span>
+                <span id="go-best" class="go-stat-value">000000</span>
+              </div>
+              <div class="go-stat">
+                <span class="go-stat-label">WAVE</span>
+                <span id="go-wave" class="go-stat-value">01</span>
+              </div>
+              <div class="go-stat">
+                <span class="go-stat-label">ELIMINATED</span>
+                <span id="go-kills" class="go-stat-value">0</span>
+              </div>
+              <div class="go-stat">
+                <span class="go-stat-label">MAX COMBO</span>
+                <span id="go-max-combo" class="go-stat-value">x1</span>
+              </div>
+              <div class="go-stat">
+                <span class="go-stat-label">REFLECTED</span>
+                <span id="go-reflected" class="go-stat-value">0</span>
+              </div>
+              <div class="go-stat">
+                <span class="go-stat-label">AUGMENTS</span>
+                <span id="go-augments" class="go-stat-value">0</span>
+              </div>
+            </div>
+
+            <div class="modal-actions-row">
+              <button id="btn-retry" class="btn-primary" type="button">
+                <span class="btn-primary-label">REDEPLOY (R)</span>
+              </button>
+              <button id="btn-menu-go" class="btn-secondary" type="button">BASE</button>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <!-- Bottom Ability Dock -->
+    <footer id="hud-bottom" class="hud-bottom is-dimmed" aria-label="Ability cooldowns">
+      <div class="ability-dock">
+        <div id="ability-pulse" class="ability-card is-ready">
+          <div class="ability-key">SPACE / RMB</div>
+          <div class="ability-info">
+            <span class="ability-name">PULSE WAVE</span>
+            <span id="cd-pulse" class="ability-status">READY</span>
+          </div>
+          <div class="ability-meter">
+            <div id="bar-pulse" class="ability-meter-fill"></div>
+          </div>
+        </div>
+
+        <div id="ability-dash" class="ability-card is-ready">
+          <div class="ability-key">SHIFT</div>
+          <div class="ability-info">
+            <span class="ability-name">PHASE DASH</span>
+            <span id="cd-dash" class="ability-status">READY</span>
+          </div>
+          <div class="ability-meter">
+            <div id="bar-dash" class="ability-meter-fill ability-meter-indigo"></div>
+          </div>
+        </div>
+
+        <div id="ability-nova" class="ability-card">
+          <div class="ability-key">Q</div>
+          <div class="ability-info">
+            <span class="ability-name">EMP NOVA</span>
+            <span id="cd-nova" class="ability-status">0%</span>
+          </div>
+          <div class="ability-meter">
+            <div id="bar-nova" class="ability-meter-fill ability-meter-amber"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="telemetry-mini">
+        <div class="mini-stat">
+          <span class="mini-label">KILLS</span>
+          <span id="mini-kills" class="mini-value">0</span>
+        </div>
+        <div class="mini-stat">
+          <span class="mini-label">DMG</span>
+          <span id="mini-dmg" class="mini-value">22</span>
+        </div>
+        <div class="mini-stat">
+          <span class="mini-label">TIER</span>
+          <span id="mini-tier" class="mini-value">MK-I</span>
+        </div>
+      </div>
+    </footer>
+  </div>
+
+  <script src="game.js"></script>
+</body>
+</html>
